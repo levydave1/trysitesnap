@@ -89,6 +89,16 @@ function completeAuditedDocument(value) {
   return htmlStructureError(completed) ? html : completed;
 }
 
+function bodyForAudit(html) {
+  return html.match(/<body\b[^>]*>[\s\S]*<\/body>/i)?.[0] || "";
+}
+
+function mergeAuditedBody(documentHtml, auditedBody) {
+  const body = text(auditedBody).replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
+  if (!/^<body\b[^>]*>[\s\S]*<\/body>$/i.test(body)) return body;
+  return documentHtml.replace(/<body\b[^>]*>[\s\S]*<\/body>/i, body);
+}
+
 function safeJson(value) {
   const normalized = text(value).replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
   JSON.parse(normalized);
@@ -430,6 +440,12 @@ Add the SiteSnap motion system once as progressive enhancement: hero zoom 8–12
 Final verification: count the actual main service cards after repair and keep exactly 4 or exactly 6 (never 5, 7 or a CTA disguised as a service); all required sections survive; compact service and process mobile rows are correct; no form or old-site links remain; map/logo/images/phones are valid; FAQ JSON-LD and category note appear once; motion is fail-safe; HTML is complete.`;
 }
 
+function bodyAuditSystem() {
+  return `You are a senior HTML QA engineer. Repair only the supplied <body> while preserving its design, copy tone, section order, classes and valid business photos. Return exactly one complete <body ...>...</body> element with no markdown or explanation.
+
+Use VERIFIED_FACTS as the factual limit. Remove unsupported claims, testimonials, people, awards, licenses, hours and locations. Remove forms and links to the old website. Keep only ALLOWED_IMAGES. Do not repeat the hero/about image inside service cards. Keep Header, Hero, Services, exactly-three-step Process, Trust/Social Proof, Contact and Footer. Keep exactly 4 or 6 main services. Mobile service cards must remain compact and process cards distinct. Preserve the category-note template. Repair unclosed tags, invalid links, accessibility and obvious mobile overflow. Do not add SiteSnap controls, trackers, modal or final banner.`;
+}
+
 function researchText(research) {
   const results = (research.results || []).slice(0, 10).map((item) => ({
     title: item.title,
@@ -719,6 +735,12 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   let structureError = htmlStructureError(auditedOutput);
   const sourceStructureError = structureError;
   const sourceHtmlLength = claudeOutput.length;
+  const recoveredSource = completeAuditedDocument(claudeOutput);
+  const recoveredSourceError = htmlStructureError(recoveredSource);
+  if (!recoveredSourceError) {
+    auditedOutput = recoveredSource;
+    structureError = "";
+  }
   let auditStructureError = "";
   let auditHtmlLength = 0;
   let auditClosingTagsRecovered = false;
@@ -729,22 +751,37 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   if (!htmlProviderFailed && claudeOutput) {
     auditUsed = true;
     try {
+      const bodyOnlyAudit = !recoveredSourceError && recoveredSource.length > 18000;
+      const auditInput = bodyOnlyAudit ? bodyForAudit(recoveredSource) : claudeOutput;
+      const auditFacts = {
+        businessName: siteFacts.businessName,
+        category: siteFacts.category,
+        phone: siteFacts.phone,
+        address: siteFacts.address,
+        rating: siteFacts.rating,
+        reviews: siteFacts.reviews
+      };
       const auditedRawOutput = stripHtml(await runStage("html_audit", timings, () => sketchAudit.generate({
-        system: auditSystem(),
-        user: `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
+        system: bodyOnlyAudit ? bodyAuditSystem() : auditSystem(),
+        user: bodyOnlyAudit
+          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nALLOWED_IMAGES:\n${JSON.stringify(orderedManifestImages(assetManifest))}\n\nRepair the body minimally and return it through </body>.`
+          : `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
         maxTokens: 24000,
         temperature: 0.1
       })));
-      auditHtmlLength = auditedRawOutput.length;
-      auditStructureError = htmlStructureError(auditedRawOutput);
-      const completedAudit = completeAuditedDocument(auditedRawOutput);
+      const mergedAudit = bodyOnlyAudit && !/<html[\s>]/i.test(auditedRawOutput)
+        ? mergeAuditedBody(recoveredSource, auditedRawOutput)
+        : auditedRawOutput;
+      auditHtmlLength = mergedAudit.length;
+      auditStructureError = htmlStructureError(mergedAudit);
+      const completedAudit = completeAuditedDocument(mergedAudit);
       const usableAuditError = htmlStructureError(completedAudit);
       auditClosingTagsRecovered = !usableAuditError && Boolean(auditStructureError);
       if (!usableAuditError) {
         auditedOutput = completedAudit;
         structureError = "";
-      } else if (!structureError) {
-        auditedOutput = claudeOutput;
+      } else if (!recoveredSourceError) {
+        auditedOutput = recoveredSource;
         structureError = "";
       } else {
         auditedOutput = completedAudit;
@@ -757,7 +794,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         upstreamStatus: Number.isFinite(Number(error?.upstreamStatus)) ? Number(error.upstreamStatus) : null,
         details: text(error?.upstreamDetails || error?.message, "HTML audit provider failed").slice(0, 300)
       };
-      auditedOutput = claudeOutput;
+      auditedOutput = recoveredSource;
       structureError = htmlStructureError(auditedOutput);
     }
   }

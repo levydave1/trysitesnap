@@ -277,12 +277,14 @@ function publicCandidate(candidate, role) {
 export function buildImageAssetManifest(candidates, vision = null, { logo = "" } = {}) {
   const analyses = visionById(vision);
   const failedIds = new Set(Array.isArray(vision?.failedIds) ? vision.failedIds : []);
+  const hasVisionRun = analyses.size > 0 || failedIds.size > 0;
   const enriched = candidates.map((candidate) => ({
     ...candidate,
     vision: analyses.get(candidate.id) || null,
-    visionFailed: failedIds.has(candidate.id)
+    visionFailed: failedIds.has(candidate.id),
+    unverifiedResearch: hasVisionRun && candidate.source === "web_research" && !analyses.has(candidate.id)
   }));
-  const usable = enriched.filter((candidate) => !candidate.visionFailed && !visionRejectsCandidate(candidate) && roleScore(candidate, "hero") > -100);
+  const usable = enriched.filter((candidate) => !candidate.visionFailed && !candidate.unverifiedResearch && !visionRejectsCandidate(candidate) && roleScore(candidate, "hero") > -100);
   const authentic = usable.filter((candidate) => candidate.source !== "stock");
   const stock = usable.filter((candidate) => candidate.source === "stock");
   const ranked = (items, role) => [...items].sort((left, right) => roleScore(right, role) - roleScore(left, role));
@@ -311,7 +313,8 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
       webResearch: candidates.filter((candidate) => candidate.source === "web_research").length,
       stock: candidates.filter((candidate) => candidate.source === "stock").length,
       visionAnalyzed: analyses.size,
-      visionFailed: failedIds.size
+      visionFailed: failedIds.size,
+      unverifiedResearchExcluded: enriched.filter((candidate) => candidate.unverifiedResearch).length
     }
   };
 }

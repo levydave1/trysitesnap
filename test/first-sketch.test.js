@@ -198,6 +198,33 @@ test("04 safely completes an audited document that only omitted final closing ta
   assert.match(deps.calls.deployments[0], /<\/body>\s*<\/html>/i);
 });
 
+test("04 audits only the body for long documents and merges it back into the original head", async () => {
+  const deps = dependencies();
+  const padding = ".card{" + "color:#123;".repeat(2200) + "}";
+  deps.sketchHtml.generate = async () => `<!doctype html><html><head><style>${padding}</style></head><body><header></header><main><section id="hero"></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>`;
+  let auditPrompt = "";
+  deps.sketchAudit.generate = async ({ user }) => {
+    auditPrompt = user;
+    return '<body><header></header><main><section id="hero"><h1>Body audited</h1></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body>';
+  };
+  await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.match(auditPrompt, /^CLAUDE_BODY:/);
+  assert.doesNotMatch(auditPrompt, /\.card\{/);
+  assert.match(deps.calls.deployments[0], /<style>\.card\{/);
+  assert.match(deps.calls.deployments[0], /Body audited/);
+});
+
+test("04 keeps a recoverable Claude document when Groq audit is unavailable", async () => {
+  const deps = dependencies();
+  deps.sketchHtml.generate = async () => '<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer>';
+  deps.sketchAudit.generate = async () => { throw new Error("audit unavailable"); };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.equal(result.repairProviderFailed, true);
+  assert.equal(result.fallbackUsed, false);
+  assert.match(deps.calls.deployments[0], /<section id="hero">/);
+  assert.match(deps.calls.deployments[0], /<\/body>\s*<\/html>/i);
+});
+
 test("04 deploys a complete deterministic fallback when the repair remains truncated", async () => {
   const deps = dependencies();
   deps.sketchHtml.generate = async () => "<html><body><main>truncated";

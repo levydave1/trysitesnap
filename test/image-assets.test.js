@@ -86,3 +86,18 @@ test("asset manifest rejects a real but visibly unrelated official-site photo", 
   assert.equal(manifest.hero.url, "https://example.com/treatment.jpg");
   assert.ok(!JSON.stringify(manifest).includes("couple.jpg"));
 });
+
+test("asset manifest excludes web research images that were not visually verified", () => {
+  const candidates = buildImageCandidates({
+    research: { images: ["https://templates.example/unrelated-demo.jpg"] },
+    websiteCandidates: [{ url: "https://business.example/real-work.jpg", source: "existing_website", alt: "real roof work" }],
+    stock: { photos: [{ src: { large: "https://images.pexels.com/roof-work.jpg" }, alt: "roof installation" }] }
+  });
+  const official = candidates.find((candidate) => candidate.url.includes("real-work"));
+  const manifest = buildImageAssetManifest(candidates, { results: [
+    { id: official.id, imageType: "service_work", businessSpecific: 80, qualityScore: 85, heroScore: 88, description: "Real business work" }
+  ] });
+  assert.equal(manifest.hero.url, official.url);
+  assert.ok(!JSON.stringify(manifest).includes("unrelated-demo"));
+  assert.equal(manifest.counts.unverifiedResearchExcluded, 1);
+});
