@@ -93,6 +93,21 @@ function bodyForAudit(html) {
   return html.match(/<body\b[^>]*>[\s\S]*<\/body>/i)?.[0] || "";
 }
 
+function compactBodyForAudit(html) {
+  return bodyForAudit(html)
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/>\s+</g, "><")
+    .trim();
+}
+
+function allowedBodyImages(body, manifest) {
+  const known = new Set([manifest?.logo, ...orderedManifestImages(manifest)].filter(Boolean));
+  const used = [...body.matchAll(/<img\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
+    .map((match) => match[2].replaceAll("&amp;", "&"))
+    .filter((url) => known.has(url));
+  return [...new Set(used)];
+}
+
 function mergeAuditedBody(documentHtml, auditedBody) {
   const body = text(auditedBody).replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
   if (!/^<body\b[^>]*>[\s\S]*<\/body>$/i.test(body)) return body;
@@ -752,7 +767,8 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     auditUsed = true;
     try {
       const bodyOnlyAudit = !recoveredSourceError && recoveredSource.length > 18000;
-      const auditInput = bodyOnlyAudit ? bodyForAudit(recoveredSource) : claudeOutput;
+      const auditInput = bodyOnlyAudit ? compactBodyForAudit(recoveredSource) : claudeOutput;
+      const auditImages = bodyOnlyAudit ? allowedBodyImages(auditInput, assetManifest) : [];
       const auditFacts = {
         businessName: siteFacts.businessName,
         category: siteFacts.category,
@@ -764,7 +780,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       const auditedRawOutput = stripHtml(await runStage("html_audit", timings, () => sketchAudit.generate({
         system: bodyOnlyAudit ? bodyAuditSystem() : auditSystem(),
         user: bodyOnlyAudit
-          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nALLOWED_IMAGES:\n${JSON.stringify(orderedManifestImages(assetManifest))}\n\nRepair the body minimally and return it through </body>.`
+          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nALLOWED_IMAGES_IN_BODY:\n${JSON.stringify(auditImages)}\n\nRepair the body minimally and return it through </body>.`
           : `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
         maxTokens: 24000,
         temperature: 0.1

@@ -201,7 +201,9 @@ test("04 safely completes an audited document that only omitted final closing ta
 test("04 audits only the body for long documents and merges it back into the original head", async () => {
   const deps = dependencies();
   const padding = ".card{" + "color:#123;".repeat(2200) + "}";
-  deps.sketchHtml.generate = async () => `<!doctype html><html><head><style>${padding}</style></head><body><header></header><main><section id="hero"></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>`;
+  const unusedImage = "https://images.example/unused.jpg";
+  deps.pexels.search = async () => ({ photos: [{ src: { large: "https://images.example/roof.jpg" } }, { src: { large: unusedImage } }] });
+  deps.sketchHtml.generate = async () => `<!doctype html><html><head><style>${padding}</style></head><body>\n  <!-- internal audit marker -->\n  <header></header>\n  <main><section id="hero"><img src="https://images.example/roof.jpg"></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main>\n  <footer></footer>\n</body></html>`;
   let auditPrompt = "";
   deps.sketchAudit.generate = async ({ user }) => {
     auditPrompt = user;
@@ -210,6 +212,10 @@ test("04 audits only the body for long documents and merges it back into the ori
   await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
   assert.match(auditPrompt, /^CLAUDE_BODY:/);
   assert.doesNotMatch(auditPrompt, /\.card\{/);
+  assert.doesNotMatch(auditPrompt, /internal audit marker/);
+  assert.doesNotMatch(auditPrompt, /unused\.jpg/);
+  assert.match(auditPrompt, /images\.example\/roof\.jpg/);
+  assert.doesNotMatch(auditPrompt, />\s+</);
   assert.match(deps.calls.deployments[0], /<style>\.card\{/);
   assert.match(deps.calls.deployments[0], /Body audited/);
 });
