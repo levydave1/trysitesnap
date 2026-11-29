@@ -1,0 +1,38 @@
+name: Email prompt blind test (temporary)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/email-prompt-eval.yml
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Blind-test five verified leads without sending
+        shell: bash
+        run: |
+          sleep 35
+          token="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
+            | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::$token"
+          response="$(curl --silent --show-error \
+            -H "Authorization: Bearer $token" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"email_prompt_eval","confirm":"EVALUATE_EMAIL_PROMPT","limit":5,"offset":1200,"flow":"v2"}' \
+            -w $'\n%{http_code}' \
+            https://trysitesnap.com/api/02-email-preview-test?pipeline=overture)"
+          status="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          RESULT="$body" python -c 'import json,os; r=json.loads(os.environ["RESULT"]); print({k:r.get(k) for k in ("offset","requested","eligible","generated","failed")}); [print("---", item.get("businessName"), "|", item.get("category"), "|", item.get("city"), "\nSUBJECT:", item.get("subject"), "\nBODY:", item.get("body"), "\nSTATUS:", item.get("status"), item.get("code"), "\nMESSAGE:", item.get("message")) for item in r.get("results",[])]'
+          if [ "$status" -ge 400 ]; then
+            exit 1
+          fi
