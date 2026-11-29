@@ -88,7 +88,7 @@ export const config = Object.freeze({
   },
   emailExport: {
     campaignId: "6cd2f082-7246-40c3-9b71-23b1f2fc5678",
-    maxRecords: 20,
+    maxRecords: 50,
     concurrency: 1,
     groqMinIntervalMs: 8000,
     timezone: "Asia/Jerusalem",

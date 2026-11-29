@@ -150,6 +150,7 @@ export async function overtureHandler(request, response) {
         recordId,
         maxRecords: 1,
         concurrency: 1,
+        requireExternalVerification: true,
         flow: emailFlow,
         notify: false
       });
@@ -172,6 +173,7 @@ export async function overtureHandler(request, response) {
       const result = await processEmailExportBatch(dependencies, {
         maxRecords: limit,
         concurrency: 1,
+        requireExternalVerification: true,
         flow: emailFlow,
         notify: false
       });

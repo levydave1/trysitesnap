@@ -264,7 +264,10 @@ export async function processEmailExportBatch(dependencies, options = {}) {
     .sort((a, b) => String(a.createdTime || "").localeCompare(String(b.createdTime || "")))) {
     const email = leadFromEmailRecord(record).email;
     if (!isValidLeadEmail(email)) continue;
-    if (!emailExportEligibility(record, { now: options.now }).eligible) {
+    if (!emailExportEligibility(record, {
+      now: options.now,
+      requireExternalVerification: options.requireExternalVerification === true
+    }).eligible) {
       skippedUnverified += 1;
       continue;
     }

@@ -23,6 +23,32 @@ export function emailExportEligibility(record, options = {}) {
   const fields = record?.fields || {};
   const source = text(fields["Source System"]).toLowerCase();
   const status = text(fields["Email Validation Status"]).toUpperCase();
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const maxAgeDays = Math.max(1, Number(options.maxAgeDays) || 30);
+
+  if (options.requireExternalVerification === true) {
+    if (!VERIFIED_STATUSES.has(status)) {
+      return { eligible: false, reason: "EMAIL_NOT_VERIFIED" };
+    }
+    if (!text(fields["Email Validation Provider"])) {
+      return { eligible: false, reason: "VERIFICATION_PROVIDER_MISSING" };
+    }
+    if (normalizedBoolean(fields["Email Catch All"]) === true) {
+      return { eligible: false, reason: "CATCH_ALL_NOT_ALLOWED" };
+    }
+    if (normalizedBoolean(fields["Email Disposable"]) === true) {
+      return { eligible: false, reason: "DISPOSABLE_NOT_ALLOWED" };
+    }
+    if (normalizedBoolean(fields["Email Risky"]) === true) {
+      return { eligible: false, reason: "RISKY_NOT_ALLOWED" };
+    }
+    if (!verificationAgeIsSafe(fields["Email Validation Checked At"], now, maxAgeDays)) {
+      return { eligible: false, reason: "VERIFICATION_EXPIRED" };
+    }
+    if (source !== "overture") {
+      return { eligible: true, reason: "CURRENT_EXTERNAL_VERIFICATION" };
+    }
+  }
 
   // Existing Outscraper rows were admitted only after Outscraper's own
   // RECEIVING/VALID/DELIVERABLE gate. Preserve that already-verified backlog.
@@ -55,8 +81,6 @@ export function emailExportEligibility(record, options = {}) {
     if (normalizedBoolean(fields["Email Risky"]) === true) {
       return { eligible: false, reason: "RISKY_NOT_ALLOWED" };
     }
-    const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
-    const maxAgeDays = Math.max(1, Number(options.maxAgeDays) || 30);
     if (!verificationAgeIsSafe(fields["Email Validation Checked At"], now, maxAgeDays)) {
       return { eligible: false, reason: "VERIFICATION_EXPIRED" };
     }

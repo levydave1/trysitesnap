@@ -231,6 +231,30 @@ test("Instantly gate rejects a risky flag even when other approval fields look v
   assert.deepEqual(result, { eligible: false, reason: "RISKY_NOT_ALLOWED" });
 });
 
+test("controlled export requires current external verification for legacy sources", () => {
+  const fields = {
+    "Source System": "outscraper",
+    "Email Validation Status": "RECEIVING"
+  };
+  assert.equal(emailExportEligibility({ fields }, {
+    now: new Date("2026-11-29T10:00:00Z"),
+    requireExternalVerification: true
+  }).eligible, false);
+
+  Object.assign(fields, {
+    "Email Validation Status": "OK",
+    "Email Validation Provider": "millionverifier",
+    "Email Validation Checked At": "2026-11-29T09:00:00Z",
+    "Email Catch All": "no",
+    "Email Disposable": "no",
+    "Email Risky": "no"
+  });
+  assert.equal(emailExportEligibility({ fields }, {
+    now: new Date("2026-11-29T10:00:00Z"),
+    requireExternalVerification: true
+  }).eligible, true);
+});
+
 test("verification batch exports only pending Overture leads", () => {
   const batch = pendingVerificationBatch([
     { id: "recPending", fields: { Email: "pending@example.com", "Business Name": "Pending Co", "Source System": "overture", "Lead Decision": "pending_verification" } },
