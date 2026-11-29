@@ -583,7 +583,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const id = text(recordId);
   if (!recordIdPattern.test(id)) throw new Error("Invalid Airtable record ID");
   const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, vercelDelivery, mail, config } = dependencies;
-  if (!mail) throw new Error("Mail relay is not configured");
+  if (!mail && !options.skipEmail) throw new Error("Mail relay is not configured");
   const timings = {};
 
   const job = await runStage("airtable_job", timings, () => airtable.getRecord(id));
@@ -756,11 +756,14 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     await runStage("airtable_update", timings, () => airtable.updateRecord(id, update));
   }
 
-  const emailRedirected = Boolean(options.testMode || options.redirectEmail);
-  const recipient = emailRedirected ? config.firstSketch.testRecipient : facts.email;
-  if (!recipient) throw new Error("No email recipient is available");
-  const email = sketchEmail({ businessName: facts.businessName, url: draftUrl, recordId: id, testMode: emailRedirected });
-  await runStage("email", timings, () => mail.send({ to: recipient, ...email }));
+  const emailSkipped = Boolean(options.skipEmail);
+  const emailRedirected = !emailSkipped && Boolean(options.testMode || options.redirectEmail);
+  const recipient = emailSkipped ? null : (emailRedirected ? config.firstSketch.testRecipient : facts.email);
+  if (!emailSkipped) {
+    if (!recipient) throw new Error("No email recipient is available");
+    const email = sketchEmail({ businessName: facts.businessName, url: draftUrl, recordId: id, testMode: emailRedirected });
+    await runStage("email", timings, () => mail.send({ to: recipient, ...email }));
+  }
   return {
     success: true,
     testMode: Boolean(options.testMode),
@@ -768,6 +771,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     rawRecordId: businessId,
     businessName: facts.businessName,
     recipient,
+    emailSkipped,
     emailRedirected,
     draftUrl,
     deploymentId: deployment.id,

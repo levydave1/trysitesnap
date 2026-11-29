@@ -5,6 +5,7 @@ import {
   verifyExistingBacklog
 } from "./backlog-preparation.js";
 import { createRuntimeDependencies } from "./runtime.js";
+import { runFirstSketch } from "./first-sketch.js";
 import { planSafeUnsentLeadDedupe } from "./lead-dedupe.js";
 import { applyExternalVerificationResults, pendingVerificationBatch } from "./overture-leads.js";
 
@@ -348,6 +349,26 @@ export async function leadDashboardHandler(request, response) {
         dryRun
       });
       console.log(JSON.stringify({ event: "existing_backlog_drafts_completed", ...result, results: undefined }));
+      return response.status(200).json(result);
+    }
+    if (request.method === "POST" && action === "first_sketch_test") {
+      if (request.body?.confirm !== "GENERATE_FIRST_SKETCH_TEST") {
+        return response.status(400).json({ success: false, code: "FIRST_SKETCH_TEST_CONFIRMATION_REQUIRED" });
+      }
+      const recordId = text(request.body?.record_id);
+      const runtime = createRuntimeDependencies({ airtable: true, firstSketch: true, vercelDelivery: true });
+      const result = await runFirstSketch(recordId, {
+        config: runtime.config,
+        airtable: runtime.airtable,
+        tavily: runtime.tavily,
+        pexels: runtime.pexels,
+        sketchBrief: runtime.sketchBrief,
+        sketchHtml: runtime.sketchHtml,
+        sketchAudit: runtime.sketchAudit,
+        vercelDelivery: runtime.vercelDelivery,
+        mail: null
+      }, { testMode: true, skipEmail: true });
+      console.log(JSON.stringify({ event: "first_sketch_dashboard_test_completed", ...result }));
       return response.status(200).json(result);
     }
     if (request.method === "POST" && action === "verification_results") {

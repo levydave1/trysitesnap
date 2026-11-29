@@ -73,6 +73,20 @@ test("04 test mode deploys and emails only the approved inbox without Airtable w
   assert.match(deps.calls.mail[0].html, /finalize\?record_id=recABCDEFGHIJKLMN/);
 });
 
+test("04 no-email test mode deploys without contacting any recipient", async () => {
+  const deps = dependencies({ mail: null });
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
+  assert.equal(result.success, true);
+  assert.equal(result.emailSkipped, true);
+  assert.equal(result.recipient, null);
+  assert.equal(result.emailRedirected, false);
+  assert.equal(result.airtableUpdated, false);
+  assert.equal(deps.calls.updates.length, 0);
+  assert.equal(deps.calls.mail.length, 0);
+  assert.equal(deps.calls.deployments.length, 1);
+  assert.equal(result.draftUrl, "https://preview.vercel.app");
+});
+
 test("04 never publishes the internal test recipient as business contact data", async () => {
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
