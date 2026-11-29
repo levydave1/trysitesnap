@@ -213,12 +213,12 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   };
   assert.deepEqual(validateModernEmail(rejected, lead), {
     valid: false,
-    reasons: ["body length", "permission question", "completed sketch claim", "future sketch offer", "commercial context"]
+    reasons: ["body length", "greeting", "permission question", "completed sketch claim", "future sketch offer", "commercial context", "long dash"]
   });
   const prompts = [];
   const accepted = {
     subject: "IV Nails website",
-    body: "Hi Cleo — I build fast, modern websites for local businesses, and I put together a homepage sketch for IV Nails centered on nail services and education, with a clear path for visitors to inquire.\n\nWould you like me to send it?"
+    body: "Hi Cleo, I build fast, modern websites for local businesses, and I put together a homepage sketch for IV Nails centered on nail services and education, with a clear path for visitors to inquire.\n\nWould you like me to send it?"
   };
   const result = await generateEmailForLead({
     emailQualityGate: true,

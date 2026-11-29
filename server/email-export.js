@@ -98,7 +98,7 @@ export function validateModernEmail(output, lead) {
   const reasons = [];
   const paragraphs = body.split(/\n+/).map(clean).filter(Boolean);
   const contactName = safeContactFirstName(lead?.firstName);
-  const expectedGreeting = contactName ? `Hi ${contactName} —` : "Hi —";
+  const expectedGreeting = contactName ? `Hi ${contactName},` : "Hi,";
   const reference = businessReference(lead?.businessName);
   const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount|grant|government program|public program|charity|community initiative|complimentary)\b/i;
   const allowedQuestions = new Set([
@@ -125,6 +125,7 @@ export function validateModernEmail(output, lead) {
   if (!commercialContext.test(body)) reasons.push("commercial context");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
   if (banned.test(body)) reasons.push("banned phrasing");
+  if (/[—–]/.test(`${subject} ${body}`)) reasons.push("long dash");
   if (/\bcan i show you it\b/i.test(body)) reasons.push("unnatural phrasing");
   return { valid: reasons.length === 0, reasons };
 }

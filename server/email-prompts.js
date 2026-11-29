@@ -180,7 +180,7 @@ Write like a real person, not an agency or automated campaign.
 Rules:
 - Body: 30 to 52 words in exactly 2 short paragraphs and no more than 3 sentences.
 - Subject: 2 to 5 plain words. Use a short business-name reference plus "homepage", "website", or "site". Never use "free", "offer", "proposal", "opportunity", "quick question", or "idea for" in the subject.
-- Start exactly with "Hi [first name] —" when a name is available, otherwise "Hi —". Continue the sentence after the dash; never put a period directly after the dash.
+- Start exactly with "Hi [first name]," when a name is available, otherwise "Hi,". Continue naturally after the comma.
 - Mention the business name once.
 - Use exactly one useful personalization point: prefer the optional service detail; otherwise use the service/category, with the city only when it reads naturally. Do not stack facts or invent anything.
 - If the category is not in English, translate it into short, natural English before using it. Never paste a foreign-language category into an English email.
@@ -196,6 +196,7 @@ Rules:
 - Do not introduce yourself. Do not use "I know", "I see", "I've seen", "I've been thinking about", "I'm reaching out", "I'd love to", "prospects", "using public information", "I came across", "I noticed", "really stood out", "stronger first impression", "crystal clear", "may I", or "Live Sketch".
 - Avoid formulaic phrases such as "your [city] [category]", "highlights your", "showcases your", "spotlights your", "features your", "makes the next step easy", "makes it easy to find", "makes finding", "quick visual", and "simple homepage concept".
 - No hype, criticism, urgency, links, ROI claims, pricing, signatures, or emojis.
+- Never use an em dash (—) or en dash (–). Use commas or periods instead. Ordinary hyphens inside compound words are fine.
 - Prefer simple spoken English. Every sentence must be grammatically complete and natural when read aloud.
 
 Return only valid JSON with exactly these keys:
