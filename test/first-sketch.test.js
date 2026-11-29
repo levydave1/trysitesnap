@@ -215,7 +215,8 @@ test("04 audits only the body for long documents and merges it back into the ori
   assert.match(auditPrompt, /^CLAUDE_BODY:/);
   assert.doesNotMatch(auditPrompt, /\.card\{/);
   assert.doesNotMatch(auditPrompt, /internal audit marker/);
-  assert.doesNotMatch(auditPrompt, /unused\.jpg/);
+  assert.match(auditPrompt, /IMAGE_ASSET_MANIFEST:/);
+  assert.match(auditPrompt, /unused\.jpg/);
   assert.match(auditPrompt, /images\.example\/roof\.jpg/);
   assert.doesNotMatch(auditPrompt, />\s+</);
   assert.match(auditSystemPrompt, /SERVICES LAYOUT REPAIR IS REQUIRED ON DESKTOP AND MOBILE/);
@@ -287,17 +288,71 @@ test("04 preserves the Make service/mobile rules and gives both generation stage
   assert.match(prompts.html.system, /Never place the Services intro beside cards/i);
   assert.match(prompts.html.system, /real Google Maps iframe inside Contact/i);
   assert.match(prompts.html.system, /map must be inside #contact/i);
+  assert.match(prompts.html.system, /first two non-stock services assets/i);
+  assert.match(prompts.html.system, /stars must never stack vertically/i);
+  assert.match(prompts.html.system, new RegExp(`copyright year only as ${new Date().getUTCFullYear()}`, "i"));
   assert.match(prompts.audit.system, /SERVICES DESKTOP AND MOBILE QA IS MANDATORY/);
   assert.match(prompts.audit.system, /two cards per row on every viewport/i);
   assert.match(prompts.audit.system, /Remove any separate Location\/Map section/i);
   assert.match(prompts.audit.system, /only map is inside #contact/i);
   assert.match(prompts.audit.system, /accessible left\/right mobile controls/i);
   assert.match(prompts.audit.system, /exactly 4 or exactly 6/i);
+  assert.match(prompts.audit.system, /remove all stock from Services/i);
+  assert.match(prompts.audit.system, /inline-flex flex-row flex-nowrap/i);
+  assert.match(prompts.audit.system, new RegExp(`must be ${new Date().getUTCFullYear()}`, "i"));
   assert.match(prompts.brief.system, /BOLD_INDUSTRIAL/);
   assert.match(prompts.brief.system, /editorial_hero/);
   assert.match(prompts.brief.system, /rounded_corner_photos/);
   assert.match(prompts.html.user, /https:\/\/facebook\.com\/acme-roofing/);
   assert.match(prompts.html.user, /https:\/\/calendly\.com\/acme-roofing/);
+});
+
+test("04 repairs a stale footer year with the simple audit model before deployment", async () => {
+  const deps = dependencies();
+  const currentYear = new Date().getUTCFullYear();
+  const staleYear = currentYear - 1;
+  const page = (year) => `<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer>© ${year} Acme Roofing</footer></body></html>`;
+  deps.sketchHtml.generate = async () => page(staleYear);
+  let auditCalls = 0;
+  deps.sketchAudit.generate = async () => {
+    auditCalls += 1;
+    return page(auditCalls === 1 ? staleYear : currentYear);
+  };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.equal(result.qualityRepairUsed, true);
+  assert.equal(auditCalls, 2);
+  assert.match(deps.calls.deployments[0], new RegExp(`© ${currentYear}`));
+  assert.doesNotMatch(deps.calls.deployments[0], new RegExp(`© ${staleYear}`));
+});
+
+test("04 fails closed when stock remains in Services despite two authentic service assets", async () => {
+  const deps = dependencies();
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Acme Roofing", Category: "Roofing", Phone: "2125550199",
+    Address: "1 Main St", City: "New York", State: "NY", Email: "customer@example.com",
+    "Main Photo URL": "https://images.example/main.jpg"
+  } });
+  deps.tavily.search = async () => ({
+    answer: "Official Acme Roofing images",
+    images: [
+      "https://images.example/about.jpg",
+      "https://images.example/service-a.jpg",
+      "https://images.example/service-b.jpg"
+    ],
+    results: []
+  });
+  deps.pexels.search = async () => ({ photos: [{ src: { large: "https://images.example/stock.jpg" } }] });
+  const badPage = '<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"><img src="https://images.example/stock.jpg"></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>';
+  deps.sketchHtml.generate = async () => badPage;
+  deps.sketchAudit.generate = async () => badPage;
+  await assert.rejects(
+    runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true }),
+    (error) => error.code === "SCENARIO_04_QUALITY_FAILED"
+      && error.stage === "html_quality"
+      && /authentic business photos/i.test(error.upstreamDetails)
+      && Number.isFinite(error.timings?.html_quality_repair)
+  );
+  assert.equal(deps.calls.deployments.length, 0);
 });
 
 test("04 deterministically replaces icon placeholders and repairs mobile overflow classes", async () => {

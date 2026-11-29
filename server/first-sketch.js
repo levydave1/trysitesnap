@@ -100,12 +100,30 @@ function compactBodyForAudit(html) {
     .trim();
 }
 
-function allowedBodyImages(body, manifest) {
-  const known = new Set([manifest?.logo, ...orderedManifestImages(manifest)].filter(Boolean));
-  const used = [...body.matchAll(/<img\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
-    .map((match) => match[2].replaceAll("&amp;", "&"))
-    .filter((url) => known.has(url));
-  return [...new Set(used)];
+function generatedQualityIssues(html, manifest, currentYear) {
+  const issues = [];
+  const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/i)?.[0] || "";
+  const copyrightYears = [
+    ...footer.matchAll(/(?:copyright\s*)?(?:©|&copy;)\s*(20\d{2})\b/gi),
+    ...footer.matchAll(/\bcopyright\s+(20\d{2})\b/gi)
+  ].map((match) => Number(match[1]));
+  if (copyrightYears.some((year) => year !== currentYear)) {
+    issues.push(`Footer copyright year must be ${currentYear}`);
+  }
+
+  const authenticServiceAssets = (manifest?.services || []).filter((asset) => asset?.source !== "stock" && asset?.url);
+  if (authenticServiceAssets.length >= 2) {
+    const services = html.match(/<section\b(?=[^>]*\bid\s*=\s*(["'])services\1)[^>]*>[\s\S]*?<\/section>/i)?.[0] || "";
+    const stockUrls = [
+      ...(manifest?.services || []).filter((asset) => asset?.source === "stock"),
+      ...(manifest?.stockFallbacks || [])
+    ].map((asset) => asset?.url).filter(Boolean);
+    const normalizedServices = services.replaceAll("&amp;", "&");
+    if (stockUrls.some((url) => normalizedServices.includes(url))) {
+      issues.push("Services must use the available authentic business photos instead of stock images");
+    }
+  }
+  return issues;
 }
 
 function mergeAuditedBody(documentHtml, auditedBody) {
@@ -321,19 +339,19 @@ Use only the following controlled design vocabulary so the brief gives the HTML 
 
 Select PALETTE_ID first, then make the actual colors match its name. Use preserve only when the existing colors are already clear and professional, reinterpret when they are useful but need refinement, and replace when they are weak or irrelevant. LUXURY_DARK is reserved for businesses that clearly signal luxury or exclusivity. Explain the category fit and the chosen composition in CLAUDE_DESIGN_INSTRUCTIONS so the next model does not fall back to the same split hero and repeated card grid.
 
-Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
+Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. When two non-stock service assets exist, assign those two authentic assets to the two featured service cards and do not use stock in Services. If stock is truly required, its observed imageType and description must visibly match the exact service card; never use a repair/drain/job-site photo for a retail, showroom, supply or parts service. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
 
 Return strict JSON only, no markdown, using exactly these keys:
 {"BUSINESS_NAME":"","INDUSTRY":"","PHONE":"","ADDRESS":"","CITY_COUNTRY":"","MAP_URL":"","TAGLINE":"","EXISTING_COLORS":[],"RECOMMENDED_COLORS":[],"PRIMARY_COLOR":"","ACCENT_COLOR":"","BACKGROUND_COLOR":"","TEXT_COLOR":"","ABOUT_US":"","SERVICES":[],"TESTIMONIALS":[],"SOCIAL_PROOF_INSTRUCTIONS":"","visual_keywords":"","imagesArray":[],"DESIGN_ARCHETYPE":"","PALETTE_ID":"","BACKGROUND_MODE":"","NEUTRAL_FAMILY":"","FONT_PAIR":"","LAYOUT_VARIANT":"","HERO_STYLE":"","SECTION_STYLE":"","IMAGE_TREATMENT":"","EXISTING_BRAND_CUES":[],"BRAND_CUE_STRENGTH":"","BRAND_COLOR_STRATEGY":"","UPGRADE_STRATEGY":"","INDUSTRY_FIT_REASON":"","AVOID_COLORS":[],"CLAUDE_DESIGN_INSTRUCTIONS":""}`;
 }
 
-function htmlSystem() {
+function htmlSystem(currentYear = new Date().getUTCFullYear()) {
   return `You are an elite front-end developer, UX designer and marketing copywriter specializing in polished American local-business websites. Generate one complete, visually rich HTML landing page with Tailwind CSS CDN. It must feel custom-built for this business, not like a generic template. ORIGINAL_JSON/WEBSITE_BRIEF and VERIFIED_CRM are the only factual sources. Never invent facts, services, quotes, names, ratings, review counts, claims, guarantees, awards, licenses, certifications, hours, locations, ownership or outcomes.
 
 OUTPUT AND SAFETY
 - Return one raw document beginning <!DOCTYPE html> and ending </html>, with a viewport meta tag. No markdown, comments or explanation. Never truncate: simplify decoration and copy before omitting required content.
 - Use only supplied HTTPS photo URLs. Never use screenshots, website previews, UI captures, logos, avatars, maps, icons, SVGs, data URLs or tiny thumbnails as hero/service/about photos.
-- IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url only for the Hero, about.url only for About when present, and services in their listed order. Do not repeat hero or about inside service cards, and do not reuse the same photo in multiple content sections. stockFallbacks may fill only an unassigned service photo. Never replace an assigned authentic business photo with stock because stock looks more polished.
+- IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url only for the Hero, about.url only for About when present, and services in their listed order. Do not repeat hero or about inside service cards, and do not reuse the same photo in multiple content sections. The two featured service cards must use the first two non-stock services assets whenever two exist; in that case use no stock image anywhere in Services. stockFallbacks may fill only a genuinely unassigned featured service photo when fewer than two authentic service assets exist, and only when the stock image's observed imageType and description visibly match that exact service. Never use a repair, drain-cleaning or job-site image for a retail, showroom, supply or parts card. Never replace an assigned authentic business photo with stock because stock looks more polished.
 - Use only tel:, mailto: and internal anchors. Never link to the old business website. Use a third-party booking/order/reservation URL only when the data clearly supplies one.
 - Do not create forms, JSON-LD or real icons. Leave icons as contextual [ICON_*] placeholders for QA to replace. When a verified address exists, create one real Google Maps iframe inside Contact using https://www.google.com/maps?q=URL_ENCODED_ADDRESS&output=embed. Wrap it in <div data-sitesnap-map> and give the iframe full width, h-72 on mobile, h-96 on desktop, loading="lazy", a descriptive title, referrerpolicy="no-referrer-when-downgrade", rounded corners and border-0. Never leave an empty map placeholder, never create a second Location/Map section and never place the map after Contact or Footer. When no address exists, omit the map and its column completely.
 - Phone href values use digits only; visible US phone numbers omit +1. Important tap targets are at least 44px.
@@ -361,9 +379,10 @@ SERVICES — MANDATORY LAYOUT
 
 PROCESS, PROOF, ABOUT, CONTACT
 - Process has exactly three sequential customer-focused steps and a business-appropriate title, not automatically “How It Works.” On mobile each card uses number/icon + title in one row and description below; Process must look different from Services.
-- Use exact rating/review count only when supplied. Never invent or round; avoid emphasizing a review count below 50 unless the source makes it important. Use real testimonials only; never invent quotes, reviewers or initials. If none exist, use factual trust/value cards without quotation marks. Mobile testimonials use native horizontal swipe (overflow-x-auto, snap-x, cards min-width about 85vw), visible accessible left/right controls and lightweight JavaScript; controls are hidden or unnecessary on the desktop grid.
+- Use exact rating/review count only when supplied. Never invent or round; avoid emphasizing a review count below 50 unless the source makes it important. Prefer one star icon beside the exact numeric rating. If showing a five-star visual, render exactly five star icons inside one compact inline-flex flex-row flex-nowrap container; stars must never stack vertically, and the exact numeric rating remains visible beside them. Use real testimonials only; never invent quotes, reviewers or initials. If none exist, use factual trust/value cards without quotation marks. Mobile testimonials use native horizontal swipe (overflow-x-auto, snap-x, cards min-width about 85vw), visible accessible left/right controls and lightweight JavaScript; controls are hidden or unnecessary on the desktop grid.
 - About is concise and editorial, not another centered card grid. Use a safe real photo with a 4/3 crop when one is available.
 - Contact is one polished responsive closing panel immediately before Footer. With an address, it is a single grid with contact details first and the real [data-sitesnap-map] iframe second: one column on mobile and two balanced columns from md upward. The map must be inside #contact, not below it or in a separate section. Without an address, Contact is one column and contains no empty map space. Include phone, address, Call CTA and hours only when supplied. No form.
+- The Footer may show a copyright year only as ${currentYear}; never copy an older year from the existing website or research.
 
 MOBILE, TYPE AND MOTION
 - Build mobile-first: major sections usually py-10/py-12, section headers mb-8, gaps 4 on mobile and 6–8 on desktop. Avoid oversized cards, blank vertical gaps and horizontal overflow except testimonial swipe. Normal copy is text-base; text-sm only for compact descriptions/labels; text-xs only metadata.
@@ -440,10 +459,10 @@ function fallbackWebsite(facts, briefJson, assets) {
 </style></head><body><header class="site-header"><div class="nav">${logo ? `<a class="brand" href="#top"><img src="${escapeHtml(logo)}" alt="${escapeHtml(facts.businessName)} logo" onerror="this.remove()"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>` : `<a class="brand" href="#top"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>`}${compactCall}</div></header><main id="top"><section class="hero"><div class="hero-grid"><div><div class="eyebrow">${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || facts.category || "Local business")}</div><h1>${escapeHtml(tagline)}</h1><p>${escapeHtml(about)}</p><div class="actions">${call}${email}</div></div>${image ? `<div class="hero-photo"><img src="${escapeHtml(image)}" alt="${escapeHtml(facts.category || facts.businessName)}"></div>` : ""}</div></section><section class="feature-strip"><div>${stripItems}</div></section><section id="services" class="services"><div><div class="section-title"><div class="eyebrow" style="color:var(--primary)">Services</div><h2>Practical help for what comes next</h2><p>Explore the services and contact ${escapeHtml(facts.businessName)} for details that match your needs.</p></div>${featuredCards ? `<div class="featured-grid">${featuredCards}</div>` : ""}<div class="compact-grid">${compactCards || services.map((service, index) => `<article class="compact-service ss-card-hover"><div class="service-head"><span class="icon-chip"><i data-lucide="check-circle"></i></span><h3>${escapeHtml(service.title)}</h3></div><p>${escapeHtml(serviceDescription(service))}</p></article>`).join("")}</div><div class="service-highlights">${services.slice(0,4).map((service)=>`<span>${escapeHtml(service.title)}</span>`).join("")}</div></div></section><section id="process" class="process"><div><div class="section-title"><div class="eyebrow" style="color:var(--primary)">A simple start</div><h2>From question to next step</h2></div><div class="process-grid"><article class="step ss-reveal ss-from-bottom"><div class="step-head"><span class="step-number">1</span><h3>Get in touch</h3></div><p>Call or email with the service you are interested in.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:100ms"><div class="step-head"><span class="step-number">2</span><h3>Share your needs</h3></div><p>Provide the details that help the team understand your request.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:200ms"><div class="step-head"><span class="step-number">3</span><h3>Choose the next step</h3></div><p>Discuss the available service and how to move forward.</p></article></div></div></section><section id="reviews" class="proof"><div><div class="proof-panel ss-reveal ss-from-bottom"><div><div class="eyebrow" style="color:var(--primary)">Local confidence</div><h2>Clear information before you call</h2>${proofSummary}</div><div class="proof-points"><div><i data-lucide="phone"></i><span>Easy to contact</span></div>${location ? `<div><i data-lucide="map-pin"></i><span>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || "Local location")}</span></div>` : ""}<div><i data-lucide="list-checks"></i><span>Service options</span></div><div><i data-lucide="message-circle"></i><span>Clear next step</span></div></div></div></div></section><section id="about" class="about"><div class="about-grid"><div><div class="eyebrow" style="color:var(--primary)">About</div><h2>${escapeHtml(facts.businessName)}</h2><p>${escapeHtml(about)}</p></div><div class="fact"><strong>${escapeHtml(facts.businessName)}</strong><br>${escapeHtml(location || facts.category || "Local business")}</div></div></section><section id="contact" class="contact"><div class="contact-grid"><div><div class="eyebrow" style="color:var(--primary)">Contact</div><h2>Ready to start a conversation?</h2>${location ? `<p>${escapeHtml(location)}</p>` : ""}<div class="actions">${call}${email}</div></div>${map}</div></section></main><footer><div class="footer-row"><div><h2>${escapeHtml(facts.businessName)}</h2><div>${escapeHtml(facts.category || "Local service")}</div></div><div>${phone.display ? `<a href="tel:${escapeHtml(phone.digits)}">${escapeHtml(phone.display)}</a>` : ""}${facts.email ? `<br><a href="mailto:${escapeHtml(facts.email)}">${escapeHtml(facts.email)}</a>` : ""}</div></div></footer><template id="sitesnap-category-note">The layout balances clear service choices, local trust and mobile-friendly contact for ${escapeHtml(facts.category || "this local business")} customers.</template><script>lucide.createIcons();</script><script>(function(){try{var items=document.querySelectorAll('.ss-reveal');if(!items.length)return;document.body.classList.add('ss-motion-ready');if(!('IntersectionObserver' in window)){items.forEach(function(el){el.classList.add('ss-visible')});return}var observer=new IntersectionObserver(function(entries){entries.forEach(function(entry){if(entry.isIntersecting){entry.target.classList.add('ss-visible');observer.unobserve(entry.target)}})},{threshold:.16,rootMargin:'0px 0px -8% 0px'});items.forEach(function(el){observer.observe(el)})}catch(e){document.querySelectorAll('.ss-reveal').forEach(function(el){el.classList.add('ss-visible')});document.body.classList.remove('ss-motion-ready')}})();</script></body></html>`;
 }
 
-function auditSystem() {
+function auditSystem(currentYear = new Date().getUTCFullYear()) {
   return `You are a senior HTML QA engineer and front-end finalizer. Claude is the main designer. Perform a minimal, precise repair and enhancement pass: preserve complete sections, creative direction, palette, typography, layout rhythm, order and tone. Do not redesign, simplify, shorten or replace good sections. If HTML is incomplete, finish it in the existing style. Return only one raw document beginning <!DOCTYPE html> and ending </html>.
 
-Use WEBSITE_BRIEF/ORIGINAL_JSON as source of truth and VERIFIED_CRM only as fallback. Remove or soften unsupported facts, claims, services, testimonials, names, initials, ratings, counts, guarantees, awards, licenses, hours and locations. Remove generic placeholders and all visible audit markers. Keep only supplied safe HTTPS photos; never use logos, screenshots, maps, avatars, UI captures, SVGs or thumbnails as content photos.
+Use WEBSITE_BRIEF/ORIGINAL_JSON as source of truth and VERIFIED_CRM only as fallback. Remove or soften unsupported facts, claims, services, testimonials, names, initials, ratings, counts, guarantees, awards, licenses, hours and locations. Remove generic placeholders and all visible audit markers. Keep only supplied safe HTTPS photos; never use logos, screenshots, maps, avatars, UI captures, SVGs or thumbnails as content photos. When IMAGE_ASSET_MANIFEST contains at least two non-stock service assets, use those authentic assets for the two featured service cards and remove all stock from Services. If fewer than two exist, stock may fill only the missing featured slot and only when its observed imageType and description visibly match that exact service; never use repair/drain/job-site imagery for a retail, showroom, supply or parts card.
 
 Repair structure, unclosed tags/quotes, invalid links, contrast, accessibility and mobile overflow. Remove every form. Phone links must use the verified digits; visible US numbers omit +1. Never link to the old business website. Preserve only verified third-party action URLs. When a verified address exists, replace any placeholder with exactly one real Google Maps iframe inside #contact, wrapped by [data-sitesnap-map], using the encoded verified address and real h-72 mobile / h-96 desktop height. Contact must be one column on mobile and two balanced columns from md upward, with details first and map second. Remove any separate Location/Map section and any map after Contact or Footer. When no address exists, remove every map placeholder and empty map column.
 
@@ -455,21 +474,23 @@ Replace every [ICON_*] placeholder with an appropriate Lucide <i data-lucide="�
 
 Preserve valid images and photo-card layout. Use object-top for people and object-center for rooms/products/equipment. Ensure at least two or three non-hero sections visibly use no more than two tasteful background-depth treatments (radial glow, layered gradient, restrained dot/grid, border/texture) without hurting readability.
 
-Use exact source testimonials/ratings only. When quotes do not exist, use factual trust/value cards without quotes or invented people. Add one valid FAQPage JSON-LD script in head with 3–4 factual questions only; no visible FAQ. Keep one hidden <template id="sitesnap-category-note"> sentence under 24 words before body closes.
+Use exact source testimonials/ratings only. Prefer one star icon beside the exact numeric rating. If a five-star visual is used, put exactly five icons in one compact inline-flex flex-row flex-nowrap container so they can never stack vertically, with the exact numeric rating visible beside them. When quotes do not exist, use factual trust/value cards without quotes or invented people. Footer copyright year, when present, must be ${currentYear}; replace every older year. Add one valid FAQPage JSON-LD script in head with 3–4 factual questions only; no visible FAQ. Keep one hidden <template id="sitesnap-category-note"> sentence under 24 words before body closes.
 
 Add the SiteSnap motion system once as progressive enhancement for card/image hover 300–500ms and scroll reveals 900–1400ms for featured services, compact services and at least one other section. Leave the Hero photo unanimated because SiteSnap injects one deterministic Hero effect after QA. Content must remain visible if JS fails; add body.ss-motion-ready only inside guarded JS, support prefers-reduced-motion, and avoid duplicate CSS/JS. Do not add the SiteSnap floating button, modal, final banner, tracker or wrapper comments; those are injected later.
 
 Final verification: count the actual main service cards after repair and keep exactly 4 or exactly 6 (never 5, 7 or a CTA disguised as a service); Services intro is full-width above the cards; featured and compact grids span the same container without blank columns on desktop or mobile; all required sections survive; compact service and process mobile rows are correct; no form or old-site links remain; the only map is inside #contact beside the details on desktop and below them on mobile; logo/images/phones are valid; FAQ JSON-LD and category note appear once; motion is fail-safe; HTML is complete.`;
 }
 
-function bodyAuditSystem() {
+function bodyAuditSystem(currentYear = new Date().getUTCFullYear()) {
   return `You are a senior HTML QA engineer. Repair only the supplied <body> while preserving its design, copy tone, section order, classes and valid business photos. Return exactly one complete <body ...>...</body> element with no markdown or explanation.
 
-Use VERIFIED_FACTS as the factual limit. Remove unsupported claims, testimonials, people, awards, licenses, hours and locations. Remove forms and links to the old website. Keep only ALLOWED_IMAGES. Do not repeat the hero/about image inside service cards. Keep Header, Hero, Services, exactly-three-step Process, Trust/Social Proof, Contact and Footer. Keep exactly 4 or 6 main services.
+Use VERIFIED_FACTS as the factual limit. Remove unsupported claims, testimonials, people, awards, licenses, hours and locations. Remove forms and links to the old website. Keep only images supplied by IMAGE_ASSET_MANIFEST. Do not repeat the hero/about image inside service cards. When the manifest contains at least two non-stock service assets, use those authentic assets for the two featured service cards and remove all stock from Services. If fewer than two exist, stock may fill only the missing featured slot and only when its observed imageType and description visibly match that exact service; never use repair/drain/job-site imagery for a retail, showroom, supply or parts card. Keep Header, Hero, Services, exactly-three-step Process, Trust/Social Proof, Contact and Footer. Keep exactly 4 or 6 main services.
 
 SERVICES LAYOUT REPAIR IS REQUIRED ON DESKTOP AND MOBILE. Put the Services eyebrow, heading and intro in one full-width block above every service-card grid; never leave that intro beside cards or inside a narrow grid column. Use one full-width cards wrapper. Put exactly two featured photo cards in one column on mobile and two columns from md upward. Put all remaining compact cards immediately below in a separate full-width two-column grid on every viewport. Remove manual grid starts, row/column spans, masonry, absolute positioning, floating cards, orphan columns and large blank areas. Each compact card uses icon + title in one row and a short description below the whole row. Process cards stay visually distinct and mobile-safe.
 
 CONTACT MAP REPAIR IS REQUIRED. When VERIFIED_FACTS.address exists, #contact must contain exactly one real Google Maps iframe wrapped in [data-sitesnap-map], using https://www.google.com/maps?q=URL_ENCODED_ADDRESS&output=embed. Contact is one column on mobile and two balanced columns from md upward, with contact details first and map second. Give the map h-72 mobile and h-96 desktop, full width, loading="lazy", a descriptive title, referrerpolicy="no-referrer-when-downgrade", rounded corners and border-0. Remove empty placeholders, duplicate maps, every separate Location/Map section, and any map after Contact or Footer. If no verified address exists, remove the map and its empty column.
+
+RATING AND FOOTER REPAIR IS REQUIRED. Prefer one star icon beside the exact numeric rating. If a five-star visual exists, put exactly five icons in one compact inline-flex flex-row flex-nowrap container so they never stack vertically, and keep the exact numeric rating visible. Footer copyright year, when present, must be ${currentYear}; replace every older year.
 
 Preserve the category-note template. Repair unclosed tags, invalid links, accessibility and obvious mobile overflow. Do not add SiteSnap controls, trackers, modal or final banner.`;
 }
@@ -665,6 +686,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, sketchVision, vercelDelivery, mail, config } = dependencies;
   if (!mail && !options.skipEmail) throw new Error("Mail relay is not configured");
   const timings = {};
+  const currentYear = new Date().getUTCFullYear();
 
   const job = await runStage("airtable_job", timings, () => airtable.getRecord(id));
   const jobFields = job.fields || {};
@@ -765,7 +787,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   let claudeOutput = "";
   try {
     claudeOutput = stripHtml(await runStage("html", timings, () => sketchHtml.generate({
-      system: htmlSystem(),
+      system: htmlSystem(currentYear),
       user: `ORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nGenerate the complete website using the assigned image roles and preserve every required section and mobile rule. If length becomes a concern, shorten copy and decorative details before omitting any required structure. Finish the document through </html>.`,
       maxTokens: 16000,
       temperature: 0.4
@@ -800,7 +822,6 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     try {
       const bodyOnlyAudit = !recoveredSourceError && recoveredSource.length > 18000;
       const auditInput = bodyOnlyAudit ? compactBodyForAudit(recoveredSource) : claudeOutput;
-      const auditImages = bodyOnlyAudit ? allowedBodyImages(auditInput, assetManifest) : [];
       const auditFacts = {
         businessName: siteFacts.businessName,
         category: siteFacts.category,
@@ -810,9 +831,9 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         reviews: siteFacts.reviews
       };
       const auditedRawOutput = stripHtml(await runStage("html_audit", timings, () => sketchAudit.generate({
-        system: bodyOnlyAudit ? bodyAuditSystem() : auditSystem(),
+        system: bodyOnlyAudit ? bodyAuditSystem(currentYear) : auditSystem(currentYear),
         user: bodyOnlyAudit
-          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nALLOWED_IMAGES_IN_BODY:\n${JSON.stringify(auditImages)}\n\nRepair the body minimally and return it through </body>.`
+          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nRepair the body minimally and return it through </body>.`
           : `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
         maxTokens: 24000,
         temperature: 0.1
@@ -863,6 +884,48 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     error.stage = "html_audit";
     error.upstreamStatus = repairProviderError?.upstreamStatus || null;
     error.upstreamDetails = repairProviderError?.details || "HTML audit provider failed";
+    error.timings = timings;
+    throw error;
+  }
+  let qualityRepairUsed = false;
+  let qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear);
+  if (qualityIssues.length) {
+    qualityRepairUsed = true;
+    try {
+      const bodyOnlyRepair = auditedOutput.length > 18000;
+      const qualityInput = bodyOnlyRepair ? compactBodyForAudit(auditedOutput) : auditedOutput;
+      const repairedRaw = stripHtml(await runStage("html_quality_repair", timings, () => sketchAudit.generate({
+        system: bodyOnlyRepair ? bodyAuditSystem(currentYear) : auditSystem(currentYear),
+        user: `${bodyOnlyRepair ? "CLAUDE_BODY" : "CLAUDE_HTML"}:\n${qualityInput}\n\nVERIFIED_FACTS:\n${JSON.stringify({
+          businessName: siteFacts.businessName,
+          category: siteFacts.category,
+          phone: siteFacts.phone,
+          address: siteFacts.address,
+          rating: siteFacts.rating,
+          reviews: siteFacts.reviews
+        })}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nQUALITY_ISSUES_TO_FIX:\n${qualityIssues.map((issue) => `- ${issue}`).join("\n")}\n\nRepair only these issues, preserve the design and return the complete ${bodyOnlyRepair ? "body through </body>" : "document through </html>"}.`,
+        maxTokens: 24000,
+        temperature: 0.1
+      })));
+      const repaired = bodyOnlyRepair && !/<html[\s>]/i.test(repairedRaw)
+        ? mergeAuditedBody(auditedOutput, repairedRaw)
+        : repairedRaw;
+      const completedRepair = completeAuditedDocument(repaired);
+      const repairedStructureError = htmlStructureError(completedRepair);
+      if (repairedStructureError) qualityIssues.push(`Quality repair returned malformed HTML: ${repairedStructureError}`);
+      else {
+        auditedOutput = completedRepair;
+        qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear);
+      }
+    } catch (error) {
+      qualityIssues.push(`Quality repair failed: ${text(error?.upstreamDetails || error?.message, "unknown provider error").slice(0, 220)}`);
+    }
+  }
+  if (qualityIssues.length) {
+    const error = new Error("The website failed final deterministic quality checks, so the draft was not deployed");
+    error.code = "SCENARIO_04_QUALITY_FAILED";
+    error.stage = "html_quality";
+    error.upstreamDetails = qualityIssues.join("; ");
     error.timings = timings;
     throw error;
   }
@@ -931,6 +994,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     htmlProvider: text(sketchHtml?.provider, "unknown"),
     htmlModel: text(sketchHtml?.model, "unknown"),
     repairProviderFailed,
+    qualityRepairUsed,
     auditProvider: text(sketchAudit?.provider, "unknown"),
     auditModel: text(sketchAudit?.model, "unknown"),
     ...(options.testMode ? {
