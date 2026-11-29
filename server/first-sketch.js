@@ -663,6 +663,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   }
   const images = [...new Set([...pexelsImages(stock), ...(research.images || [])])].filter((url) => /^https:\/\//i.test(url)).slice(0, 30);
   let htmlProviderFailed = false;
+  let htmlProviderError = null;
   let claudeOutput = "";
   try {
     claudeOutput = stripHtml(await runStage("html", timings, () => sketchHtml.generate({
@@ -671,8 +672,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       maxTokens: 16000,
       temperature: 0.4
     })));
-  } catch {
+  } catch (error) {
     htmlProviderFailed = true;
+    htmlProviderError = {
+      code: text(error?.code, "HTML_PROVIDER_FAILED"),
+      upstreamStatus: Number.isFinite(Number(error?.upstreamStatus)) ? Number(error.upstreamStatus) : null,
+      details: text(error?.upstreamDetails || error?.message, "HTML provider failed").slice(0, 300)
+    };
   }
   let auditedOutput = claudeOutput;
   let structureError = htmlStructureError(auditedOutput);
@@ -786,7 +792,8 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       auditStructureError,
       auditClosingTagsRecovered,
       sourceHtmlLength,
-      auditHtmlLength
+      auditHtmlLength,
+      htmlProviderError
     } : {}),
     timings,
     airtableUpdated: !options.testMode,

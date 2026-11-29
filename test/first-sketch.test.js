@@ -262,6 +262,11 @@ test("04 still deploys when every optional research and AI provider fails", asyn
   assert.equal(result.researchFallbackUsed, true);
   assert.equal(result.briefFallbackUsed, true);
   assert.equal(result.htmlProviderFailed, true);
+  assert.deepEqual(result.htmlProviderError, {
+    code: "SCENARIO_04_HTML_FAILED",
+    upstreamStatus: null,
+    details: "html unavailable"
+  });
   assert.equal(result.fallbackUsed, true);
   assert.equal(result.repairProviderFailed, false);
   assert.match(deps.calls.deployments[0], /Professional Roofing services/i);
