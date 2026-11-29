@@ -1,4 +1,4 @@
-import { legacyClaudePrompt, legacyGroqPrompt, modernClaudePrompt } from "./email-prompts.js";
+import { legacyClaudePrompt, legacyGroqPrompt, modernClaudePrompt, safeBusinessName, safeContactFirstName } from "./email-prompts.js";
 import { emailExportEligibility } from "./lead-eligibility.js";
 
 const rawFieldNames = [
@@ -87,7 +87,7 @@ function wordCount(input) {
 }
 
 function businessReference(name) {
-  return clean(name)
+  return safeBusinessName(name)
     .replace(/,?\s+(llc|l\.l\.c\.|inc\.?|corp\.?|corporation|ltd\.?|pllc)\s*$/i, "")
     .trim();
 }
@@ -97,7 +97,8 @@ export function validateModernEmail(output, lead) {
   const body = clean(output?.body);
   const reasons = [];
   const paragraphs = body.split(/\n+/).map(clean).filter(Boolean);
-  const expectedGreeting = clean(lead?.firstName) ? `Hi ${clean(lead.firstName)} —` : "Hi —";
+  const contactName = safeContactFirstName(lead?.firstName);
+  const expectedGreeting = contactName ? `Hi ${contactName} —` : "Hi —";
   const reference = businessReference(lead?.businessName);
   const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch)\b/i;
   const allowedQuestions = new Set([

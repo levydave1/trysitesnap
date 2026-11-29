@@ -9,7 +9,7 @@ import {
   validateModernEmail
 } from "../server/email-export.js";
 import { sendEmailPreviewTests } from "../server/email-preview-test.js";
-import { modernClaudePrompt, safeServiceDetail } from "../server/email-prompts.js";
+import { modernClaudePrompt, safeBusinessName, safeContactFirstName, safeServiceDetail } from "../server/email-prompts.js";
 import { config } from "../server/config.js";
 
 test("02 direct AI clients request the configured models and parse JSON", async () => {
@@ -184,6 +184,22 @@ test("02 v2 prompt rejects operational and demographic metadata as personalizati
   });
   assert.match(prompt.user, /Service\/category: Landscaper/);
   assert.doesNotMatch(prompt.user, /wheelchair/i);
+});
+
+test("02 v2 prompt removes titles, malformed business suffixes, and biography details", () => {
+  assert.equal(safeContactFirstName("Dr."), "");
+  assert.equal(safeContactFirstName("Cleo"), "Cleo");
+  assert.equal(safeBusinessName("Master Locksmith Inc | Locksmith Miami"), "Master Locksmith Inc");
+  assert.equal(safeServiceDetail("Dr. Austin studied biology at Missouri State University"), "");
+  const prompt = modernClaudePrompt({
+    firstName: "Dr.",
+    businessName: "Master Locksmith Inc | Locksmith Miami",
+    category: "Locksmith",
+    websiteDescription: "Graduated with a biology degree"
+  });
+  assert.match(prompt.user, /Contact first name:\s*\n/);
+  assert.match(prompt.user, /Business: Master Locksmith Inc/);
+  assert.doesNotMatch(prompt.user, /biology|degree|Locksmith Miami/);
 });
 
 test("02 v2 quality gate rejects templated language and retries the same writer", async () => {

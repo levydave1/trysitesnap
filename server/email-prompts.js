@@ -200,8 +200,8 @@ Return only valid JSON with exactly these keys:
 
   const user = `Write the email for this verified lead:
 
-Contact first name: ${value(lead.firstName)}
-Business: ${value(lead.businessName)}
+Contact first name: ${safeContactFirstName(lead.firstName)}
+Business: ${safeBusinessName(lead.businessName)}
 Service/category: ${value(lead.category)}
 City: ${value(lead.city)}
 Optional service detail: ${safeServiceDetail(lead.websiteDescription)}`;
@@ -214,6 +214,17 @@ export function safeServiceDetail(input) {
   if (!detail || detail.length > 220) return "";
   if (/^[{[]|[}\]]$/.test(detail)) return "";
   if (/https?:|www\.|@/i.test(detail)) return "";
-  if (/wheelchair|accessible|accessibility|parking|entrance|restroom|latino|hispanic|black[- ]owned|women[- ]owned|woman[- ]owned|veteran[- ]owned|lgbt|transgender|gender|ethnic|amenit|payment|opening hours|business hours|rating|review/i.test(detail)) return "";
+  if (/wheelchair|accessible|accessibility|parking|entrance|restroom|latino|hispanic|black[- ]owned|women[- ]owned|woman[- ]owned|veteran[- ]owned|lgbt|transgender|gender|ethnic|amenit|payment|opening hours|business hours|rating|review|university|college|degree|graduat|studied|background|born|raised/i.test(detail)) return "";
   return detail;
+}
+
+export function safeContactFirstName(input) {
+  const name = value(input).replace(/[^\p{L}'-]/gu, "").trim();
+  if (!name || name.length < 2 || name.length > 24) return "";
+  if (/^(?:dr|doctor|mr|mrs|ms|miss|owner|manager|admin|info|contact|support)$/i.test(name)) return "";
+  return name;
+}
+
+export function safeBusinessName(input) {
+  return value(input).split("|")[0].replace(/\s+/g, " ").trim().slice(0, 100);
 }
