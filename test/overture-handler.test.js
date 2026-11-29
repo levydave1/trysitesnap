@@ -57,4 +57,19 @@ test("Overture accepts a signed short-lived identity only from its GitHub workfl
     now: 1_795_550_000_000,
     fetchImpl: jwksFetch(scheduled.jwk)
   }), true);
+
+  const smoke = tokenFor({
+    event_name: "push",
+    workflow_ref: "levydave1/trysitesnap/.github/workflows/instantly-smoke.yml@refs/heads/main"
+  });
+  assert.equal(await verifyGitHubOidcToken(smoke.token, {
+    now: 1_795_550_000_000,
+    fetchImpl: jwksFetch(smoke.jwk)
+  }), true);
+
+  const arbitraryPush = tokenFor({ event_name: "push" });
+  assert.equal(await verifyGitHubOidcToken(arbitraryPush.token, {
+    now: 1_795_550_000_000,
+    fetchImpl: jwksFetch(arbitraryPush.jwk)
+  }), false);
 });
