@@ -150,6 +150,7 @@ async function writeEmailWithFallback(dependencies, prompt, qualityLead = null) 
       const check = validateModernEmail(output, qualityLead);
       if (check.valid) return output;
       lastError = qualityError(check.reasons);
+      lastError.rejectedOutput = output;
       activePrompt = {
         ...prompt,
         user: `${prompt.user}\n\nThe previous draft was rejected by the quality check for: ${check.reasons.join(", ")}. Write a new draft that fixes every issue. Do not repeat the rejected wording.`
@@ -188,7 +189,7 @@ export async function evaluateEmailPromptBatch(dependencies, options = {}) {
       const email = await generateEmailForLead(dependencies, lead, options.flow);
       return { status: "generated", businessName: lead.businessName, category: lead.category, city: lead.city, ...email };
     } catch (error) {
-      return { status: "failed", businessName: lead.businessName, code: error.code || "EMAIL_PROMPT_EVAL_FAILED", message: clean(error.message).slice(0, 200) };
+      return { status: "failed", businessName: lead.businessName, subject: error.rejectedOutput?.subject, body: error.rejectedOutput?.body, code: error.code || "EMAIL_PROMPT_EVAL_FAILED", message: clean(error.message).slice(0, 200) };
     }
   });
   return { success: true, offset, requested: limit, eligible: eligible.length, generated: results.filter((item) => item.status === "generated").length, failed: results.filter((item) => item.status === "failed").length, results };
