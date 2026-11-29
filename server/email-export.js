@@ -102,11 +102,13 @@ export function validateModernEmail(output, lead) {
   const reference = businessReference(lead?.businessName);
   const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount)\b/i;
   const allowedQuestions = new Set([
-    "want me to sketch it?",
-    "would you like me to sketch it?",
-    "worth sketching out?",
-    "open to a homepage sketch?"
+    "want me to send it over?",
+    "would you like me to send it?",
+    "open to seeing it?",
+    "should i send it over?"
   ]);
+  const completedSketch = /\bi(?:'ve|’ve| have)?\s+(?:put together|made|created|sketched|drafted)\s+(?:a\s+)?(?:homepage|website|site)\s+(?:sketch|draft|concept|mockup)\b/i;
+  const futureSketch = /\bi\s+(?:can|could|would|want to|'d like to|’d like to)\s+(?:sketch|create|make|draft|put together)\b/i;
 
   if (wordCount(subject) < 2 || wordCount(subject) > 5) reasons.push("subject length");
   if (/\b(?:free|offer|proposal|opportunity)\b/i.test(subject)) reasons.push("salesy subject");
@@ -117,6 +119,8 @@ export function validateModernEmail(output, lead) {
   if (reference && body.toLowerCase().split(reference.toLowerCase()).length > 2) reasons.push("repeated business reference");
   if (paragraphs[0] && !/[.!]$/.test(paragraphs[0])) reasons.push("first sentence");
   if (paragraphs[1] && !allowedQuestions.has(paragraphs[1].toLowerCase())) reasons.push("permission question");
+  if (!completedSketch.test(body)) reasons.push("completed sketch claim");
+  if (futureSketch.test(body)) reasons.push("future sketch offer");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
   if (banned.test(body)) reasons.push("banned phrasing");
   if (/\bcan i show you it\b/i.test(body)) reasons.push("unnatural phrasing");

@@ -162,8 +162,8 @@ test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
     website: "https://example.com"
   });
   assert.match(prompt.user, /Family and employment law services/);
-  assert.match(prompt.system, /Never imply that it already exists/i);
-  assert.match(prompt.system, /offer itself is the risk removal/i);
+  assert.match(prompt.system, /already put together or created a homepage sketch/i);
+  assert.match(prompt.system, /completed sketch is the reason to reply/i);
   assert.match(prompt.system, /Never turn it into an invented vibe/i);
   assert.match(prompt.system, /Do not use "free"/i);
   assert.match(prompt.system, /finished website, launch, domain, or service has no cost/i);
@@ -212,12 +212,12 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   };
   assert.deepEqual(validateModernEmail(rejected, lead), {
     valid: false,
-    reasons: ["permission question"]
+    reasons: ["permission question", "completed sketch claim", "future sketch offer"]
   });
   const prompts = [];
   const accepted = {
     subject: "IV Nails website",
-    body: "Hi Cleo — I can sketch a homepage direction for IV Nails centered on nail services and education, with both paths easy to find.\n\nWould you like me to sketch it?"
+    body: "Hi Cleo — I put together a homepage sketch for IV Nails centered on nail services and education, with both paths easy to find.\n\nWould you like me to send it?"
   };
   const result = await generateEmailForLead({
     emailQualityGate: true,
