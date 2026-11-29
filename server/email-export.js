@@ -100,7 +100,7 @@ export function validateModernEmail(output, lead) {
   const contactName = safeContactFirstName(lead?.firstName);
   const expectedGreeting = contactName ? `Hi ${contactName} —` : "Hi —";
   const reference = businessReference(lead?.businessName);
-  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch)\b/i;
+  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot)\b/i;
   const allowedQuestions = new Set([
     "want me to sketch it?",
     "would you like me to sketch it?",
@@ -114,6 +114,7 @@ export function validateModernEmail(output, lead) {
   if (paragraphs.length !== 2) reasons.push("paragraph structure");
   if (!body.startsWith(expectedGreeting)) reasons.push("greeting");
   if (reference && !body.toLowerCase().includes(reference.toLowerCase())) reasons.push("business reference");
+  if (reference && body.toLowerCase().split(reference.toLowerCase()).length > 2) reasons.push("repeated business reference");
   if (paragraphs[0] && !/[.!]$/.test(paragraphs[0])) reasons.push("first sentence");
   if (paragraphs[1] && !allowedQuestions.has(paragraphs[1].toLowerCase())) reasons.push("permission question");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
