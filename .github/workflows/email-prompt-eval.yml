@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/email-prompt-eval.yml
       - server/email-prompts.js
+      - server/email-export.js
 
 permissions:
   contents: read
