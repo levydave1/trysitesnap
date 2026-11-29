@@ -107,7 +107,7 @@ export function validateModernEmail(output, lead) {
     "open to seeing it?",
     "should i send it over?"
   ]);
-  const completedSketch = /\b(?:i(?:'ve|’ve| have)?\s+(?:already\s+)?(?:went ahead and\s+)?(?:put together|made|created|sketched|drafted)|i\s+took the liberty of\s+(?:putting together|making|creating|sketching|drafting))\s+(?:a\s+)?(?:new\s+)?(?:homepage|website|site)\s+(?:sketch|draft|concept|mockup)\b/i;
+  const completedSketch = /\b(?:i(?:'ve|’ve| have)?\s+(?:already\s+)?(?:went ahead and\s+)?(?:put together|made|created|sketched|drafted)|have\s+(?:already\s+)?(?:put together|made|created|sketched|drafted)|i\s+took the liberty of\s+(?:putting together|making|creating|sketching|drafting))\s+(?:a\s+)?(?:new\s+)?(?:homepage|website|site)\s+(?:sketch|draft|concept|mockup)\b/i;
   const futureSketch = /\bi\s+(?:can|could|would|want to|'d like to|’d like to)\s+(?:sketch|create|make|draft|put together)\b/i;
   const commercialContext = /\bi\s+(?:build|design|create)\s+[^.!?\n]{0,45}\b(?:websites|sites)\s+for\s+(?:local|small)\s+businesses\b/i;
 
