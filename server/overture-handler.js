@@ -89,7 +89,7 @@ export async function overtureHandler(request, response) {
     const dependencies = createRuntimeDependencies({
       airtable: true,
       millionVerifier: action === "millionverifier" && !verificationDryRun,
-      emailExport: action === "instantly_export",
+      emailExport: ["instantly_export", "instantly_export_batch"].includes(action),
       emailFlow
     });
     const data = dependencies.airtable;
@@ -158,6 +158,31 @@ export async function overtureHandler(request, response) {
         skipped: result.skipped,
         skippedUnverified: result.skippedUnverified,
         failed: result.failed
+      }));
+      return response.status(result.failed ? 207 : 200).json(result);
+    }
+
+    if (action === "instantly_export_batch") {
+      if (request.body?.confirm !== "EXPORT_VERIFIED_BATCH") {
+        return response.status(400).json({ success: false, code: "BATCH_EXPORT_CONFIRMATION_REQUIRED" });
+      }
+      const limit = positiveInteger(request.body?.limit, 5, dependencies.config.emailExport.maxRecords);
+      const result = await processEmailExportBatch(dependencies, {
+        maxRecords: limit,
+        concurrency: 1,
+        flow: emailFlow,
+        notify: false
+      });
+      console.log(JSON.stringify({
+        event: "instantly_batch_export_completed",
+        limit,
+        candidates: result.candidates,
+        exported: result.exported,
+        skipped: result.skipped,
+        skippedUnverified: result.skippedUnverified,
+        failed: result.failed,
+        deferred: result.deferred,
+        stoppedBy: result.stoppedBy
       }));
       return response.status(result.failed ? 207 : 200).json(result);
     }

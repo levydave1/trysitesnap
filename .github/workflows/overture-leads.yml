@@ -41,7 +41,7 @@ on:
         required: true
         default: "100"
       instantly_record_id:
-        description: Optional exact Neon lead record ID to export alone to Instantly
+        description: Optional Neon record ID, or batch:5 for a controlled Instantly batch
         required: false
         default: ""
 
@@ -189,7 +189,12 @@ jobs:
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
             | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$token"
-          payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export","confirm":"EXPORT_ONE_VERIFIED_LEAD","record_id":os.environ["RECORD_ID"],"flow":"v2"}))')"
+          if [[ "$RECORD_ID" =~ ^batch:([1-9]|1[0-9]|20)$ ]]; then
+            export BATCH_LIMIT="${BASH_REMATCH[1]}"
+            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":int(os.environ["BATCH_LIMIT"]),"flow":"v2"}))')"
+          else
+            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export","confirm":"EXPORT_ONE_VERIFIED_LEAD","record_id":os.environ["RECORD_ID"],"flow":"v2"}))')"
+          fi
           curl --fail-with-body --silent --show-error \
             -H "Authorization: Bearer $token" \
             -H "Content-Type: application/json" \
