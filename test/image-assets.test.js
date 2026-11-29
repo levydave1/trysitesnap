@@ -9,7 +9,7 @@ import {
 
 test("website image discovery extracts real page assets and skips logos", async () => {
   const pages = new Map([
-    ["https://example.com/", `<!doctype html><html><head><title>Acme Plumbing</title><meta property="og:image" content="/storefront.jpg"></head><body><img src="/logo.svg" alt="Acme logo"><img data-src="/team.jpg" alt="Our plumbing team"><a href="/services">Services</a></body></html>`],
+    ["https://example.com/", `<!doctype html><html><head><title>Acme Plumbing</title><meta property="og:image" content="/storefront.jpg"></head><body><img src="/logo.svg" alt="Acme logo"><img data-src="/team.jpg" alt="Our plumbing team"><img src="/quality_auto/broken.jpg"><img src="https://static.parastorage.com/services/editor-elements-library/sloppyframe.png"><a href="/services">Services</a></body></html>`],
     ["https://example.com/services", `<!doctype html><html><head><title>Services</title></head><body><h1>Drain repair</h1><img srcset="/repair-small.jpg 400w, /repair-large.jpg 1200w" alt="Technician repairing a drain"></body></html>`]
   ]);
   const images = await discoverWebsiteImageCandidates("https://example.com", {
@@ -45,4 +45,27 @@ test("asset manifest makes an authentic storefront the hero and keeps stock as f
   assert.equal(manifest.hero.url, "https://example.com/storefront.jpg");
   assert.equal(manifest.about.url, "https://example.com/team.jpg");
   assert.ok(manifest.services.some((item) => item.source === "stock"));
+});
+
+test("asset manifest rejects failed and visibly unusable official images and fills with stock", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: [
+      { url: "https://example.com/storefront.jpg", source: "existing_website", alt: "storefront" },
+      { url: "https://example.com/blurred.jpg", source: "existing_website", alt: "salon interior" },
+      { url: "https://example.com/unreachable.jpg", source: "existing_website", alt: "service photo" }
+    ],
+    stock: { photos: [{ src: { large: "https://images.pexels.com/good-stock.jpg" }, alt: "salon work" }] }
+  });
+  const byUrl = new Map(candidates.map((candidate) => [candidate.url, candidate.id]));
+  const manifest = buildImageAssetManifest(candidates, {
+    results: [
+      { id: byUrl.get("https://example.com/storefront.jpg"), imageType: "storefront", qualityScore: 90, heroScore: 95, description: "Clear storefront" },
+      { id: byUrl.get("https://example.com/blurred.jpg"), imageType: "interior", qualityScore: 0, serviceScore: 80, description: "Heavily blurred and out of focus" }
+    ],
+    failedIds: [byUrl.get("https://example.com/unreachable.jpg")]
+  });
+  assert.equal(manifest.hero.url, "https://example.com/storefront.jpg");
+  assert.ok(manifest.services.some((item) => item.source === "stock"));
+  assert.ok(!manifest.services.some((item) => /blurred|unreachable/.test(item.url)));
+  assert.equal(manifest.counts.visionFailed, 1);
 });

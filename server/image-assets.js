@@ -59,7 +59,8 @@ function rejectPhotoUrl(url, alt = "") {
   const normalizedUrl = text(url).toLowerCase();
   const combined = `${normalizedUrl} ${alt}`.toLowerCase();
   return /\.(?:svg|ico)(?:[?#]|$)/.test(normalizedUrl)
-    || /favicon|sprite|payment|social[-_ ]?icon|google[-_ ]?badge|review[-_ ]?us|tracking|pixel\.gif/.test(combined);
+    || /favicon|sprite|payment|social[-_ ]?icon|google[-_ ]?badge|review[-_ ]?us|tracking|pixel\.gif|sloppyframe|editor-elements-library|placeholder|spacer\.gif|transparent\.png/.test(combined)
+    || /\/quality_auto\//.test(normalizedUrl);
 }
 
 function pageTitle(html) {
@@ -227,17 +228,33 @@ function visionById(vision) {
 function roleScore(candidate, role) {
   const vision = candidate.vision || {};
   const type = text(vision.imageType || candidate.kind).toLowerCase();
-  const quality = Math.max(0, Math.min(100, Number(vision.qualityScore) || 50));
-  const businessSpecific = Math.max(0, Math.min(100, Number(vision.businessSpecific) || (candidate.source === "existing_website" ? 65 : 30)));
+  const numericScore = (value, fallback) => {
+    const numeric = Number(value);
+    return Math.max(0, Math.min(100, Number.isFinite(numeric) ? numeric : fallback));
+  };
+  const quality = numericScore(vision.qualityScore, 50);
+  const businessSpecific = numericScore(vision.businessSpecific, candidate.source === "existing_website" ? 65 : 30);
   const genericPenalty = vision.looksGeneric === true ? 42 : 0;
   const invalidPenalty = vision.isLogo === true || vision.isScreenshot === true || vision.isMap === true ? 500 : 0;
-  const roleValue = Math.max(0, Math.min(100, Number(vision[`${role}Score`]) || 45));
+  const roleValue = numericScore(vision[`${role}Score`], 45);
   const typeBonus = role === "hero"
     ? ({ storefront: 55, team: 42, service_work: 34, interior: 28, product: 12, unknown: 0 })[type] || 0
     : role === "about"
       ? ({ team: 50, storefront: 42, interior: 38, service_work: 22, product: 12, unknown: 0 })[type] || 0
       : ({ service_work: 45, product: 38, interior: 24, team: 18, storefront: 12, unknown: 0 })[type] || 0;
   return sourceScore(candidate.source) + typeBonus + quality * 0.2 + businessSpecific * 0.35 + roleValue * 0.35 - genericPenalty - invalidPenalty;
+}
+
+function visionRejectsCandidate(candidate) {
+  const vision = candidate.vision;
+  if (!vision) return false;
+  const quality = Number(vision.qualityScore);
+  const description = text(vision.description).toLowerCase();
+  return vision.isLogo === true
+    || vision.isScreenshot === true
+    || vision.isMap === true
+    || (Number.isFinite(quality) && quality < 25)
+    || /\b(?:blank|empty|placeholder|unusable)\b|no (?:visible )?content|not discernible|out of focus|heavily blurred/.test(description);
 }
 
 function publicCandidate(candidate, role) {
@@ -255,8 +272,13 @@ function publicCandidate(candidate, role) {
 
 export function buildImageAssetManifest(candidates, vision = null, { logo = "" } = {}) {
   const analyses = visionById(vision);
-  const enriched = candidates.map((candidate) => ({ ...candidate, vision: analyses.get(candidate.id) || null }));
-  const usable = enriched.filter((candidate) => roleScore(candidate, "hero") > -100);
+  const failedIds = new Set(Array.isArray(vision?.failedIds) ? vision.failedIds : []);
+  const enriched = candidates.map((candidate) => ({
+    ...candidate,
+    vision: analyses.get(candidate.id) || null,
+    visionFailed: failedIds.has(candidate.id)
+  }));
+  const usable = enriched.filter((candidate) => !candidate.visionFailed && !visionRejectsCandidate(candidate) && roleScore(candidate, "hero") > -100);
   const authentic = usable.filter((candidate) => candidate.source !== "stock");
   const stock = usable.filter((candidate) => candidate.source === "stock");
   const ranked = (items, role) => [...items].sort((left, right) => roleScore(right, role) - roleScore(left, role));
@@ -285,7 +307,7 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
       webResearch: candidates.filter((candidate) => candidate.source === "web_research").length,
       stock: candidates.filter((candidate) => candidate.source === "stock").length,
       visionAnalyzed: analyses.size,
-      visionFailed: Array.isArray(vision?.failedIds) ? vision.failedIds.length : 0
+      visionFailed: failedIds.size
     }
   };
 }

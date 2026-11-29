@@ -302,7 +302,7 @@ function htmlSystem() {
 OUTPUT AND SAFETY
 - Return one raw document beginning <!DOCTYPE html> and ending </html>, with a viewport meta tag. No markdown, comments or explanation. Never truncate: simplify decoration and copy before omitting required content.
 - Use only supplied HTTPS photo URLs. Never use screenshots, website previews, UI captures, logos, avatars, maps, icons, SVGs, data URLs or tiny thumbnails as hero/service/about photos.
-- IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url for the Hero, about.url for About when present, and services in their listed order. stockFallbacks may fill only an unassigned service photo. Never replace an assigned authentic business photo with stock because stock looks more polished.
+- IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url only for the Hero, about.url only for About when present, and services in their listed order. Do not repeat hero or about inside service cards, and do not reuse the same photo in multiple content sections. stockFallbacks may fill only an unassigned service photo. Never replace an assigned authentic business photo with stock because stock looks more polished.
 - Use only tel:, mailto: and internal anchors. Never link to the old business website. Use a third-party booking/order/reservation URL only when the data clearly supplies one.
 - Do not create forms, map iframes, JSON-LD or real icons. In Contact use exactly <div data-map-placeholder="true"></div> when an address exists. Leave icons as contextual [ICON_*] placeholders for QA to replace.
 - Phone href values use digits only; visible US phone numbers omit +1. Important tap targets are at least 44px.
@@ -718,6 +718,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   let auditUsed = false;
   let fallbackUsed = false;
   let repairProviderFailed = false;
+  let repairProviderError = null;
   if (!htmlProviderFailed && claudeOutput) {
     auditUsed = true;
     try {
@@ -742,8 +743,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         auditedOutput = completedAudit;
         structureError = usableAuditError;
       }
-    } catch {
+    } catch (error) {
       repairProviderFailed = true;
+      repairProviderError = {
+        code: text(error?.code, "HTML_AUDIT_PROVIDER_FAILED"),
+        upstreamStatus: Number.isFinite(Number(error?.upstreamStatus)) ? Number(error.upstreamStatus) : null,
+        details: text(error?.upstreamDetails || error?.message, "HTML audit provider failed").slice(0, 300)
+      };
       auditedOutput = claudeOutput;
       structureError = htmlStructureError(auditedOutput);
     }
@@ -827,6 +833,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       sourceHtmlLength,
       auditHtmlLength,
       htmlProviderError,
+      repairProviderError,
       visionProviderFailed,
       imageAssets: assetManifest,
       ...(options.includeHtml ? { html: finalHtml } : {})
