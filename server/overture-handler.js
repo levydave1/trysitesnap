@@ -6,7 +6,7 @@ import {
   pendingVerificationBatch
 } from "./overture-leads.js";
 import { verifyPendingEmails } from "./millionverifier.js";
-import { evaluateEmailPromptBatch, normalizeEmailFlow, processEmailExportBatch } from "./email-export.js";
+import { normalizeEmailFlow, processEmailExportBatch } from "./email-export.js";
 
 function text(value) {
   return String(value ?? "").trim();
@@ -36,9 +36,7 @@ export async function verifyGitHubOidcToken(token, options = {}) {
     const workflowRef = text(claims.workflow_ref);
     const regularWorkflow = ["workflow_dispatch", "schedule"].includes(claims.event_name)
       && workflowRef.endsWith("/.github/workflows/overture-leads.yml@refs/heads/main");
-    const promptEvalWorkflow = claims.event_name === "push"
-      && workflowRef.endsWith("/.github/workflows/email-prompt-eval.yml@refs/heads/main");
-    if (!regularWorkflow && !promptEvalWorkflow) return false;
+    if (!regularWorkflow) return false;
     if (!Number.isFinite(Number(claims.exp)) || nowSeconds >= Number(claims.exp)) return false;
     if (Number.isFinite(Number(claims.nbf)) && nowSeconds < Number(claims.nbf) - 30) return false;
 
@@ -94,7 +92,6 @@ export async function overtureHandler(request, response) {
       airtable: true,
       millionVerifier: action === "millionverifier" && !verificationDryRun,
       emailExport: ["instantly_export", "instantly_export_batch"].includes(action),
-      emailDraft: action === "email_prompt_eval",
       emailFlow
     });
     const data = dependencies.airtable;
@@ -189,12 +186,6 @@ export async function overtureHandler(request, response) {
         deferred: result.deferred,
         stoppedBy: result.stoppedBy
       }));
-      return response.status(result.failed ? 207 : 200).json(result);
-    }
-
-    if (action === "email_prompt_eval") {
-      if (request.body?.confirm !== "EVALUATE_EMAIL_PROMPT") return response.status(400).json({ success: false, code: "EMAIL_PROMPT_EVAL_CONFIRMATION_REQUIRED" });
-      const result = await evaluateEmailPromptBatch(dependencies, { limit: positiveInteger(request.body?.limit, 5, 10), offset: Math.max(0, Number(request.body?.offset) || 0), flow: emailFlow });
       return response.status(result.failed ? 207 : 200).json(result);
     }
 

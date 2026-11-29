@@ -151,7 +151,6 @@ async function writeEmailWithFallback(dependencies, prompt, qualityLead = null) 
       const check = validateModernEmail(output, qualityLead);
       if (check.valid) return output;
       lastError = qualityError(check.reasons);
-      lastError.rejectedOutput = output;
       activePrompt = {
         ...prompt,
         user: `${prompt.user}\n\nThe previous draft was rejected by the quality check for: ${check.reasons.join(", ")}. Write a new draft that fixes every issue. Do not repeat the rejected wording.`
@@ -170,30 +169,6 @@ export async function generateEmailForLead(dependencies, lead, flow = "v2") {
     return emailFromClaude(await writeEmailWithFallback(dependencies, legacyClaudePrompt(lead, analysis)));
   }
   return emailFromClaude(await writeEmailWithFallback(dependencies, modernClaudePrompt(lead), lead));
-}
-
-export async function evaluateEmailPromptBatch(dependencies, options = {}) {
-  const limit = Math.max(1, Math.min(10, Number(options.limit) || 5));
-  const offset = Math.max(0, Math.min(5000, Number(options.offset) || 0));
-  const records = await dependencies.airtable.listRecords(dependencies.config.airtable.rawOutscraperTableId, { fields: rawFieldNames });
-  const seenEmails = new Set();
-  const eligible = records.filter((record) => {
-    const email = leadFromEmailRecord(record).email;
-    if (!isValidLeadEmail(email) || seenEmails.has(email)) return false;
-    if (!emailExportEligibility(record, { now: options.now }).eligible) return false;
-    seenEmails.add(email);
-    return true;
-  }).sort((a, b) => String(a.createdTime || "").localeCompare(String(b.createdTime || "")));
-  const results = await mapConcurrent(eligible.slice(offset, offset + limit), 1, async (record) => {
-    const lead = leadFromEmailRecord(record);
-    try {
-      const email = await generateEmailForLead(dependencies, lead, options.flow);
-      return { status: "generated", businessName: lead.businessName, category: lead.category, city: lead.city, ...email };
-    } catch (error) {
-      return { status: "failed", businessName: lead.businessName, subject: error.rejectedOutput?.subject, body: error.rejectedOutput?.body, code: error.code || "EMAIL_PROMPT_EVAL_FAILED", message: clean(error.message).slice(0, 200) };
-    }
-  });
-  return { success: true, offset, requested: limit, eligible: eligible.length, generated: results.filter((item) => item.status === "generated").length, failed: results.filter((item) => item.status === "failed").length, results };
 }
 
 function linkedIds(value) {
