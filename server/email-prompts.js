@@ -215,7 +215,8 @@ export function safeServiceDetail(input) {
   if (!detail || detail.length > 180) return "";
   if (/^[{[]|[}\]]$/.test(detail)) return "";
   if (/https?:|www\.|@/i.test(detail)) return "";
-  if (/wheelchair|accessible|accessibility|parking|entrance|restroom|latino|hispanic|black[- ]owned|women[- ]owned|woman[- ]owned|veteran[- ]owned|lgbt|transgender|gender|ethnic|amenit|payment|opening hours|business hours|rating|review|university|college|degree|graduat|studied|background|born|raised|contact|address|avenue|street|location|directions|phone|call us|appointment|book online|website|welcome to|locally? owned/i.test(detail)) return "";
+  if (/wheelchair|accessible|accessibility|parking|entrance|restroom|latino|hispanic|black[- ]owned|women[- ]owned|woman[- ]owned|veteran[- ]owned|lgbt|transgender|gender|ethnic|amenit|payment|opening hours|business hours|rating|review|university|college|degree|graduat|studied|background|born|raised|contact|address|avenue|street|location|directions|phone|call us|appointment|book online|website|welcome to|locally? owned|family[- ]owned|exceptional|trusted|best|top[- ]rated|leading|premier|award|cash|reward|coupon|discount|special offer/i.test(detail)) return "";
+  if (/[$€£]|\b\d+%/.test(detail)) return "";
   return detail;
 }
 

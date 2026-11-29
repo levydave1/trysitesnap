@@ -192,6 +192,7 @@ test("02 v2 prompt removes titles, malformed business suffixes, and biography de
   assert.equal(safeBusinessName("Master Locksmith Inc | Locksmith Miami"), "Master Locksmith Inc");
   assert.equal(safeServiceDetail("Dr. Austin studied biology at Missouri State University"), "");
   assert.equal(safeServiceDetail("Find our contact info on Wendover Avenue"), "");
+  assert.equal(safeServiceDetail("Exceptional roofing with a $250 Cash Rewards program"), "");
   const prompt = modernClaudePrompt({
     firstName: "Dr.",
     businessName: "Master Locksmith Inc | Locksmith Miami",

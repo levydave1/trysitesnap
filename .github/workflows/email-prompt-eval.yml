@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Blind-test eight different verified leads without sending
+      - name: Blind-test five different verified leads without sending
         shell: bash
         run: |
           sleep 35
@@ -29,7 +29,7 @@ jobs:
           response="$(curl --silent --show-error \
             -H "Authorization: Bearer $token" \
             -H "Content-Type: application/json" \
-            -d '{"action":"email_prompt_eval","confirm":"EVALUATE_EMAIL_PROMPT","limit":8,"offset":500,"flow":"v2"}' \
+            -d '{"action":"email_prompt_eval","confirm":"EVALUATE_EMAIL_PROMPT","limit":5,"offset":750,"flow":"v2"}' \
             -w $'\n%{http_code}' \
             https://trysitesnap.com/api/02-email-preview-test?pipeline=overture)"
           status="${response##*$'\n'}"

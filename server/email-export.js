@@ -100,7 +100,7 @@ export function validateModernEmail(output, lead) {
   const contactName = safeContactFirstName(lead?.firstName);
   const expectedGreeting = contactName ? `Hi ${contactName} —` : "Hi —";
   const reference = businessReference(lead?.businessName);
-  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot)\b/i;
+  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount)\b/i;
   const allowedQuestions = new Set([
     "want me to sketch it?",
     "would you like me to sketch it?",
