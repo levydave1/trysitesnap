@@ -106,6 +106,18 @@ test("04 local-only test returns HTML without deploying, emailing or writing rec
   assert.equal(deps.calls.mail.length, 0);
 });
 
+test("04 stock search is industry-specific and does not use the city as visual subject", async () => {
+  const deps = dependencies({ mail: null, vercelDelivery: null });
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Smooth Clinic", Category: "Medical Spa", City: "St Petersburg", State: "FL"
+  } });
+  let query = "";
+  deps.pexels.search = async (value) => { query = value; return { photos: [] }; };
+  await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true, skipDeploy: true });
+  assert.match(query, /medical spa laser treatment clinic/i);
+  assert.doesNotMatch(query, /st petersburg|florida|\bfl\b/i);
+});
+
 test("04 never publishes the internal test recipient as business contact data", async () => {
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {

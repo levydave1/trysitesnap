@@ -69,3 +69,20 @@ test("asset manifest rejects failed and visibly unusable official images and fil
   assert.ok(!manifest.services.some((item) => /blurred|unreachable/.test(item.url)));
   assert.equal(manifest.counts.visionFailed, 1);
 });
+
+test("asset manifest rejects a real but visibly unrelated official-site photo", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: [
+      { url: "https://example.com/couple.jpg", source: "existing_website", alt: "couple outside" },
+      { url: "https://example.com/treatment.jpg", source: "existing_website", alt: "laser treatment room" }
+    ],
+    stock: { photos: [{ src: { large: "https://images.pexels.com/clinic.jpg" }, alt: "medical spa clinic" }] }
+  });
+  const byUrl = new Map(candidates.map((candidate) => [candidate.url, candidate.id]));
+  const manifest = buildImageAssetManifest(candidates, { results: [
+    { id: byUrl.get("https://example.com/couple.jpg"), imageType: "team", businessSpecific: 5, qualityScore: 90, heroScore: 70, description: "Formal couple with no visible connection to the business" },
+    { id: byUrl.get("https://example.com/treatment.jpg"), imageType: "service_work", businessSpecific: 75, qualityScore: 82, heroScore: 80, description: "Treatment room from the business" }
+  ] });
+  assert.equal(manifest.hero.url, "https://example.com/treatment.jpg");
+  assert.ok(!JSON.stringify(manifest).includes("couple.jpg"));
+});

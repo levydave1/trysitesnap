@@ -249,12 +249,16 @@ function visionRejectsCandidate(candidate) {
   const vision = candidate.vision;
   if (!vision) return false;
   const quality = Number(vision.qualityScore);
+  const businessSpecific = Number(vision.businessSpecific);
+  const imageType = text(vision.imageType).toLowerCase();
   const description = text(vision.description).toLowerCase();
   return vision.isLogo === true
     || vision.isScreenshot === true
     || vision.isMap === true
     || (Number.isFinite(quality) && quality < 25)
-    || /\b(?:blank|empty|placeholder|unusable)\b|no (?:visible )?content|not discernible|out of focus|heavily blurred/.test(description);
+    || (candidate.source !== "stock" && Number.isFinite(businessSpecific) && businessSpecific < 25)
+    || (candidate.source !== "stock" && imageType === "generic")
+    || /\b(?:blank|empty|placeholder|unusable)\b|no (?:visible )?content|not discernible|out of focus|heavily blurred|no .{0,80}connection to (?:the )?(?:business|company)|purely decorative|stock-style/.test(description);
 }
 
 function publicCandidate(candidate, role) {

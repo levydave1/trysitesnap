@@ -439,8 +439,15 @@ function researchText(research) {
   return JSON.stringify({ answer: research.answer || "", images: research.images || [], results }).slice(0, 48000);
 }
 
-function pexelsImages(pexels) {
-  return (pexels.photos || []).map((photo) => photo.src?.large || photo.src?.landscape).filter(Boolean);
+function stockSearchQuery(facts) {
+  const category = text(facts.category, "local business");
+  const normalized = category.toLowerCase();
+  if (/restaurant|cafe|coffee|bakery|food|noodle|pizza|bar\b/.test(normalized)) return `${category} food dining interior`;
+  if (/medical spa|med spa|laser|aesthetic|esthetic|dermat|skin care|cosmetic/.test(normalized)) return `${category} laser treatment clinic`;
+  if (/hair|salon|barber|beauty/.test(normalized)) return `${category} salon service`;
+  if (/roof|plumb|electric|hvac|contractor|construction|remodel|landscap|cleaning|repair/.test(normalized)) return `${category} professional at work`;
+  if (/account|law|legal|real estate|insurance|consult/.test(normalized)) return `${category} professional office`;
+  return `${category} professional service`;
 }
 
 function injectSiteSnapControls(rawHtml, recordId, facts, { trackOpen = true, testMode = false, testSecret = "", suppressedEmails = [] } = {}) {
@@ -652,7 +659,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
 
   const [researchResult, stockResult, websiteResult] = await runStage("research", timings, () => Promise.allSettled([
     tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Prefer official sources and direct image links.`),
-    pexels.search([facts.category, facts.city, facts.state].filter(Boolean).join(", "), (id.charCodeAt(id.length - 1) % 8) + 1),
+    pexels.search(stockSearchQuery(facts), (id.charCodeAt(id.length - 1) % 8) + 1),
     discoverWebsiteImageCandidates(facts.website)
   ]));
   const research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
