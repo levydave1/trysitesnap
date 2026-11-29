@@ -452,7 +452,8 @@ export async function leadDashboardHandler(request, response) {
       ...(new Set(["first_sketch_test", "first_sketch_local_test"]).has(action) ? {
         stage: error.stage || null,
         upstreamStatus: error.upstreamStatus || null,
-        details: text(error.upstreamDetails || error.message).slice(0, 300)
+        details: text(error.upstreamDetails || error.message).slice(0, 300),
+        timings: error.timings || null
       } : {})
     });
   }

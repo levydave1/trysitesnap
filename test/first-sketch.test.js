@@ -232,7 +232,9 @@ test("04 fails closed instead of deploying an unaudited Claude document", async 
   deps.sketchAudit.generate = async () => { throw new Error("audit unavailable"); };
   await assert.rejects(
     runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true }),
-    (error) => error.code === "SCENARIO_04_AUDIT_FAILED" && error.stage === "html_audit"
+    (error) => error.code === "SCENARIO_04_AUDIT_FAILED"
+      && error.stage === "html_audit"
+      && Number.isFinite(error.timings?.html_audit)
   );
   assert.equal(deps.calls.deployments.length, 0);
 });

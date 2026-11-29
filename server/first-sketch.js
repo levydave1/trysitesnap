@@ -863,6 +863,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     error.stage = "html_audit";
     error.upstreamStatus = repairProviderError?.upstreamStatus || null;
     error.upstreamDetails = repairProviderError?.details || "HTML audit provider failed";
+    error.timings = timings;
     throw error;
   }
   const finalHtml = injectSiteSnapControls(auditedOutput, id, siteFacts, {
