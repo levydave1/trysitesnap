@@ -60,6 +60,7 @@ export function createRuntimeDependencies(needs = {}) {
     });
   }
   if (needs.emailExport) {
+    dependencies.emailQualityGate = true;
     dependencies.claude = createClaudeClient({
       apiKey: process.env.ANTHROPIC_API_KEY,
       model: config.emailExport.claudeModel,
@@ -77,6 +78,7 @@ export function createRuntimeDependencies(needs = {}) {
     });
   }
   if (needs.emailDraft) {
+    dependencies.emailQualityGate = true;
     dependencies.claude = createClaudeClient({
       apiKey: process.env.ANTHROPIC_API_KEY,
       model: config.emailExport.claudeModel,

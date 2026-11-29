@@ -76,17 +76,70 @@ function emailFromClaude(output) {
   return { subject, body };
 }
 
-async function writeEmailWithFallback(dependencies, prompt) {
+function qualityError(reasons) {
+  const error = new Error(`Email quality check rejected the draft: ${reasons.join(", ")}`);
+  error.code = "EMAIL_QUALITY_REJECTED";
+  return error;
+}
+
+function wordCount(input) {
+  return clean(input).split(/\s+/).filter(Boolean).length;
+}
+
+function businessReference(name) {
+  return clean(name)
+    .replace(/,?\s+(llc|l\.l\.c\.|inc\.?|corp\.?|corporation|ltd\.?|pllc)\s*$/i, "")
+    .trim();
+}
+
+export function validateModernEmail(output, lead) {
+  const subject = clean(output?.subject);
+  const body = clean(output?.body);
+  const reasons = [];
+  const paragraphs = body.split(/\n\s*\n/).map(clean).filter(Boolean);
+  const expectedGreeting = clean(lead?.firstName) ? `Hi ${clean(lead.firstName)} —` : "Hi —";
+  const reference = businessReference(lead?.businessName);
+  const banned = /\b(?:may i|highlights? your|showcases? your|spotlights? your|features? your|quick visual|no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch)\b/i;
+
+  if (wordCount(subject) < 2 || wordCount(subject) > 5) reasons.push("subject length");
+  if (/\b(?:free|offer|proposal|opportunity)\b/i.test(subject)) reasons.push("salesy subject");
+  if (wordCount(body) < 21 || wordCount(body) > 38) reasons.push("body length");
+  if (paragraphs.length !== 2) reasons.push("paragraph structure");
+  if (!body.startsWith(expectedGreeting)) reasons.push("greeting");
+  if (reference && !body.toLowerCase().includes(reference.toLowerCase())) reasons.push("business reference");
+  if (paragraphs[0] && !/[.!]$/.test(paragraphs[0])) reasons.push("first sentence");
+  if (paragraphs[1] && (!paragraphs[1].endsWith("?") || wordCount(paragraphs[1]) < 4 || wordCount(paragraphs[1]) > 9)) reasons.push("permission question");
+  if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
+  if (banned.test(body)) reasons.push("banned phrasing");
+  if (/\bcan i show you it\b/i.test(body)) reasons.push("unnatural phrasing");
+  return { valid: reasons.length === 0, reasons };
+}
+
+async function writeEmailWithFallback(dependencies, prompt, qualityLead = null) {
   const writers = [
-    dependencies.claude?.writeEmail && (() => dependencies.claude.writeEmail(prompt)),
-    dependencies.groq?.writeEmail && (() => dependencies.groq.writeEmail(prompt))
+    dependencies.claude?.writeEmail && ((activePrompt) => dependencies.claude.writeEmail(activePrompt)),
+    dependencies.groq?.writeEmail && ((activePrompt) => dependencies.groq.writeEmail(activePrompt))
   ].filter(Boolean);
   let lastError;
-  for (const write of writers) {
-    try {
-      return await write();
-    } catch (error) {
-      lastError = error;
+  for (const initialWrite of writers) {
+    let activePrompt = prompt;
+    const attempts = dependencies.emailQualityGate && qualityLead ? 2 : 1;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      let output;
+      try {
+        output = await initialWrite(activePrompt);
+      } catch (error) {
+        lastError = error;
+        break;
+      }
+      if (!dependencies.emailQualityGate || !qualityLead) return output;
+      const check = validateModernEmail(output, qualityLead);
+      if (check.valid) return output;
+      lastError = qualityError(check.reasons);
+      activePrompt = {
+        ...prompt,
+        user: `${prompt.user}\n\nThe previous draft was rejected by the quality check for: ${check.reasons.join(", ")}. Write a new draft that fixes every issue. Do not repeat the rejected wording.`
+      };
     }
   }
   if (lastError) throw lastError;
@@ -100,7 +153,7 @@ export async function generateEmailForLead(dependencies, lead, flow = "v2") {
     const analysis = analysisFromGroq(await dependencies.groq.analyze(legacyGroqPrompt(lead)));
     return emailFromClaude(await writeEmailWithFallback(dependencies, legacyClaudePrompt(lead, analysis)));
   }
-  return emailFromClaude(await writeEmailWithFallback(dependencies, modernClaudePrompt(lead)));
+  return emailFromClaude(await writeEmailWithFallback(dependencies, modernClaudePrompt(lead), lead));
 }
 
 export async function evaluateEmailPromptBatch(dependencies, options = {}) {

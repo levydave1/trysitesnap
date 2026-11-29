@@ -5,7 +5,8 @@ import {
   generateEmailForLead,
   processEmailExportBatch,
   isLocalNoon,
-  isValidLeadEmail
+  isValidLeadEmail,
+  validateModernEmail
 } from "../server/email-export.js";
 import { sendEmailPreviewTests } from "../server/email-preview-test.js";
 import { modernClaudePrompt, safeServiceDetail } from "../server/email-prompts.js";
@@ -183,6 +184,35 @@ test("02 v2 prompt rejects operational and demographic metadata as personalizati
   });
   assert.match(prompt.user, /Service\/category: Landscaper/);
   assert.doesNotMatch(prompt.user, /wheelchair/i);
+});
+
+test("02 v2 quality gate rejects templated language and retries the same writer", async () => {
+  const lead = { firstName: "Cleo", businessName: "IV Nails", category: "Nail salon", city: "Warner Robins" };
+  const rejected = {
+    subject: "IV Nails website",
+    body: "Hi Cleo — I can sketch a homepage direction for IV Nails that highlights your nail services and makes booking easy.\n\nMay I send you a quick sketch?"
+  };
+  assert.deepEqual(validateModernEmail(rejected, lead), {
+    valid: false,
+    reasons: ["banned phrasing"]
+  });
+  const prompts = [];
+  const accepted = {
+    subject: "IV Nails website",
+    body: "Hi Cleo — I can sketch a homepage direction for IV Nails centered on nail services and education, with both paths easy to find.\n\nWould you like me to sketch it?"
+  };
+  const result = await generateEmailForLead({
+    emailQualityGate: true,
+    claude: {
+      async writeEmail(prompt) {
+        prompts.push(prompt);
+        return prompts.length === 1 ? rejected : accepted;
+      }
+    }
+  }, lead, "v2");
+  assert.deepEqual(result, accepted);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1].user, /rejected by the quality check/i);
 });
 
 test("02 preview tests always redirect three generated emails to the approved inbox", async () => {
