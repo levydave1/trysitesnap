@@ -13,6 +13,10 @@
     {
       "source": "/api/lead-dashboard",
       "destination": "/api/02-email-preview-test?pipeline=dashboard"
+    },
+    {
+      "source": "/api/02-export-email-to-instantly-winter",
+      "destination": "/api/02-export-email-to-instantly"
     }
   ],
   "headers": [
@@ -38,9 +42,6 @@
       "maxDuration": 300
     },
     "api/02-export-email-to-instantly.js": {
-      "maxDuration": 300
-    },
-    "api/02-export-email-to-instantly-winter.js": {
       "maxDuration": 300
     },
     "api/02-email-preview-test.js": {
