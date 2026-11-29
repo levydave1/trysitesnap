@@ -100,7 +100,7 @@ export function validateModernEmail(output, lead) {
   const contactName = safeContactFirstName(lead?.firstName);
   const expectedGreeting = contactName ? `Hi ${contactName} —` : "Hi —";
   const reference = businessReference(lead?.businessName);
-  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount)\b/i;
+  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount|grant|government program|public program|charity|community initiative|complimentary)\b/i;
   const allowedQuestions = new Set([
     "want me to send it over?",
     "would you like me to send it?",
@@ -109,10 +109,11 @@ export function validateModernEmail(output, lead) {
   ]);
   const completedSketch = /\bi(?:'ve|’ve| have)?\s+(?:put together|made|created|sketched|drafted)\s+(?:a\s+)?(?:homepage|website|site)\s+(?:sketch|draft|concept|mockup)\b/i;
   const futureSketch = /\bi\s+(?:can|could|would|want to|'d like to|’d like to)\s+(?:sketch|create|make|draft|put together)\b/i;
+  const commercialContext = /\bi\s+(?:build|design|create)\s+(?:(?:fast|modern|high-converting|conversion-focused)[, ]+){0,3}(?:websites|sites)\s+for\s+(?:local|small)\s+businesses\b/i;
 
   if (wordCount(subject) < 2 || wordCount(subject) > 5) reasons.push("subject length");
   if (/\b(?:free|offer|proposal|opportunity)\b/i.test(subject)) reasons.push("salesy subject");
-  if (wordCount(body) < 21 || wordCount(body) > 38) reasons.push("body length");
+  if (wordCount(body) < 30 || wordCount(body) > 52) reasons.push("body length");
   if (paragraphs.length !== 2) reasons.push("paragraph structure");
   if (!body.startsWith(expectedGreeting)) reasons.push("greeting");
   if (reference && !body.toLowerCase().includes(reference.toLowerCase())) reasons.push("business reference");
@@ -121,6 +122,7 @@ export function validateModernEmail(output, lead) {
   if (paragraphs[1] && !allowedQuestions.has(paragraphs[1].toLowerCase())) reasons.push("permission question");
   if (!completedSketch.test(body)) reasons.push("completed sketch claim");
   if (futureSketch.test(body)) reasons.push("future sketch offer");
+  if (!commercialContext.test(body)) reasons.push("commercial context");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
   if (banned.test(body)) reasons.push("banned phrasing");
   if (/\bcan i show you it\b/i.test(body)) reasons.push("unnatural phrasing");
@@ -166,6 +168,30 @@ export async function generateEmailForLead(dependencies, lead, flow = "v2") {
     return emailFromClaude(await writeEmailWithFallback(dependencies, legacyClaudePrompt(lead, analysis)));
   }
   return emailFromClaude(await writeEmailWithFallback(dependencies, modernClaudePrompt(lead), lead));
+}
+
+export async function evaluateEmailPromptBatch(dependencies, options = {}) {
+  const limit = Math.max(1, Math.min(10, Number(options.limit) || 5));
+  const offset = Math.max(0, Math.min(5000, Number(options.offset) || 0));
+  const records = await dependencies.airtable.listRecords(dependencies.config.airtable.rawOutscraperTableId, { fields: rawFieldNames });
+  const seenEmails = new Set();
+  const eligible = records.filter((record) => {
+    const email = leadFromEmailRecord(record).email;
+    if (!isValidLeadEmail(email) || seenEmails.has(email)) return false;
+    if (!emailExportEligibility(record, { now: options.now }).eligible) return false;
+    seenEmails.add(email);
+    return true;
+  }).sort((a, b) => String(a.createdTime || "").localeCompare(String(b.createdTime || "")));
+  const results = await mapConcurrent(eligible.slice(offset, offset + limit), 1, async (record) => {
+    const lead = leadFromEmailRecord(record);
+    try {
+      const email = await generateEmailForLead(dependencies, lead, options.flow);
+      return { status: "generated", businessName: lead.businessName, category: lead.category, city: lead.city, ...email };
+    } catch (error) {
+      return { status: "failed", businessName: lead.businessName, code: error.code || "EMAIL_PROMPT_EVAL_FAILED", message: clean(error.message).slice(0, 200) };
+    }
+  });
+  return { success: true, offset, requested: limit, eligible: eligible.length, generated: results.filter((item) => item.status === "generated").length, failed: results.filter((item) => item.status === "failed").length, results };
 }
 
 function linkedIds(value) {

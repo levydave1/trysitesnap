@@ -162,13 +162,14 @@ test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
     website: "https://example.com"
   });
   assert.match(prompt.user, /Family and employment law services/);
-  assert.match(prompt.system, /already put together or created a homepage sketch/i);
+  assert.match(prompt.system, /already put together or created a new homepage sketch/i);
   assert.match(prompt.system, /completed sketch is the reason to reply/i);
   assert.match(prompt.system, /Never turn it into an invented vibe/i);
   assert.match(prompt.system, /Do not use "free"/i);
-  assert.match(prompt.system, /finished website, launch, domain, or service has no cost/i);
+  assert.match(prompt.system, /Never imply that the sketch or finished website is a grant/i);
   assert.match(prompt.system, /No hype.*pricing/i);
-  assert.match(prompt.system, /21 to 38 words/);
+  assert.match(prompt.system, /30 to 52 words/);
+  assert.match(prompt.system, /build fast, modern websites for local businesses/i);
   assert.match(prompt.system, /Never use "free", "offer", "proposal", "opportunity"/);
   assert.match(prompt.system, /Mention the business name once/);
 });
@@ -212,12 +213,12 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   };
   assert.deepEqual(validateModernEmail(rejected, lead), {
     valid: false,
-    reasons: ["permission question", "completed sketch claim", "future sketch offer"]
+    reasons: ["body length", "permission question", "completed sketch claim", "future sketch offer", "commercial context"]
   });
   const prompts = [];
   const accepted = {
     subject: "IV Nails website",
-    body: "Hi Cleo — I put together a homepage sketch for IV Nails centered on nail services and education, with both paths easy to find.\n\nWould you like me to send it?"
+    body: "Hi Cleo — I build fast, modern websites for local businesses, and I put together a homepage sketch for IV Nails centered on nail services and education, with a clear path for visitors to inquire.\n\nWould you like me to send it?"
   };
   const result = await generateEmailForLead({
     emailQualityGate: true,
