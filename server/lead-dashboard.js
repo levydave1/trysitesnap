@@ -421,6 +421,14 @@ export async function leadDashboardHandler(request, response) {
       code: error.code || "LEAD_DASHBOARD_FAILED",
       message: text(error.message).slice(0, 300)
     }));
-    return response.status(500).json({ success: false, code: error.code || "LEAD_DASHBOARD_FAILED" });
+    return response.status(500).json({
+      success: false,
+      code: error.code || "LEAD_DASHBOARD_FAILED",
+      ...(action === "first_sketch_test" ? {
+        stage: error.stage || null,
+        upstreamStatus: error.upstreamStatus || null,
+        details: text(error.upstreamDetails || error.message).slice(0, 300)
+      } : {})
+    });
   }
 }
