@@ -178,19 +178,19 @@ export function modernClaudePrompt(lead) {
 Write like a real person, not an agency or automated campaign.
 
 Rules:
-- Body: 28 to 44 words in 2 short paragraphs and no more than 3 sentences.
+- Body: 26 to 42 words in 2 short paragraphs and no more than 3 sentences.
 - Subject: 2 to 5 plain words. Use a short business-name reference plus "homepage", "website", or "site". Never use "free", "offer", "proposal", "opportunity", "quick question", or "idea for" in the subject.
 - Start exactly with "Hi [first name] —" when a name is available, otherwise "Hi —". Continue the sentence after the dash; never put a period directly after the dash.
 - Mention the business name once.
 - Use exactly one useful personalization point: prefer the optional service detail; otherwise use the service/category, with the city only when it reads naturally. Do not stack facts or invent anything.
 - Never mention accessibility attributes, parking, entrances, restrooms, ownership demographics, ethnicity, gender, veteran status, amenities, payment methods, opening hours, ratings, or review counts.
-- Say you can put together a homepage concept; never imply that it already exists.
-- Frame the concept around presenting the main service clearly or making the next step easier, without criticizing the current website.
-- Briefly remove risk in natural language: the concept costs nothing to prepare and carries no obligation. Do not use "free" and do not imply that the finished website, launch, domain, or service has no cost.
-- End with one natural permission question about preparing or seeing the concept. No meeting or call request. Vary the question; do not rely on one stock CTA.
+- Say you can sketch or put together a homepage direction; never imply that it already exists.
+- Tie that direction to the one personalization point in plain language. Do not praise the business, diagnose a problem, or explain generic website benefits.
+- Make the low-risk offer conversationally, not as a legal disclaimer. Communicate only that you will prepare the initial visual before they decide whether it is useful. Never pair the stock phrases "no cost" and "no obligation", and do not use "free". Never imply that the finished website, launch, domain, or service has no cost.
+- End with one short, natural permission question about preparing or seeing it. Good questions sound like something a person would type, such as "Open to seeing it?" or "Worth sketching out?" Do not copy either example every time. No meeting or call request.
 - Keep the tone calm, direct, slightly informal, and low pressure.
-- Do not introduce yourself. Do not use "I know", "I see", "I've seen", "I'm reaching out", "I'd love to", "prospects", "using public information", "I came across", "I noticed", "really stood out", "stronger first impression", "crystal clear", "may I", or "Live Sketch".
-- Avoid formulaic phrases such as "your [city] [category]", "highlights your", and "simple homepage concept".
+- Do not introduce yourself. Do not use "I know", "I see", "I've seen", "I've been thinking about", "I'm reaching out", "I'd love to", "prospects", "using public information", "I came across", "I noticed", "really stood out", "stronger first impression", "crystal clear", "may I", or "Live Sketch".
+- Avoid formulaic phrases such as "your [city] [category]", "highlights your", "showcases your", "spotlights your", "makes the next step easy", and "simple homepage concept".
 - No hype, criticism, urgency, links, ROI claims, pricing, signatures, or emojis.
 - Prefer simple spoken English. Every sentence must be grammatically complete and natural when read aloud.
 
