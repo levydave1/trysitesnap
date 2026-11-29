@@ -162,11 +162,11 @@ test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
   });
   assert.match(prompt.user, /Family and employment law services/);
   assert.match(prompt.system, /Never imply that it already exists/i);
-  assert.match(prompt.system, /No charge—just a visual idea/i);
+  assert.match(prompt.system, /costs nothing to prepare/i);
   assert.match(prompt.system, /Do not use "free"/i);
   assert.match(prompt.system, /finished website, launch, domain, or service has no cost/i);
   assert.match(prompt.system, /No hype.*pricing/i);
-  assert.match(prompt.system, /32 to 50 words/);
+  assert.match(prompt.system, /28 to 44 words/);
   assert.match(prompt.system, /Never use "free", "offer", "proposal", "opportunity"/);
   assert.match(prompt.system, /Mention the business name once/);
 });
