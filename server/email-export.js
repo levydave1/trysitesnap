@@ -96,10 +96,16 @@ export function validateModernEmail(output, lead) {
   const subject = clean(output?.subject);
   const body = clean(output?.body);
   const reasons = [];
-  const paragraphs = body.split(/\n\s*\n/).map(clean).filter(Boolean);
+  const paragraphs = body.split(/\n+/).map(clean).filter(Boolean);
   const expectedGreeting = clean(lead?.firstName) ? `Hi ${clean(lead.firstName)} —` : "Hi —";
   const reference = businessReference(lead?.businessName);
-  const banned = /\b(?:may i|highlights? your|showcases? your|spotlights? your|features? your|quick visual|no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch)\b/i;
+  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch)\b/i;
+  const allowedQuestions = new Set([
+    "want me to sketch it?",
+    "would you like me to sketch it?",
+    "worth sketching out?",
+    "open to a homepage sketch?"
+  ]);
 
   if (wordCount(subject) < 2 || wordCount(subject) > 5) reasons.push("subject length");
   if (/\b(?:free|offer|proposal|opportunity)\b/i.test(subject)) reasons.push("salesy subject");
@@ -108,7 +114,7 @@ export function validateModernEmail(output, lead) {
   if (!body.startsWith(expectedGreeting)) reasons.push("greeting");
   if (reference && !body.toLowerCase().includes(reference.toLowerCase())) reasons.push("business reference");
   if (paragraphs[0] && !/[.!]$/.test(paragraphs[0])) reasons.push("first sentence");
-  if (paragraphs[1] && (!paragraphs[1].endsWith("?") || wordCount(paragraphs[1]) < 4 || wordCount(paragraphs[1]) > 9)) reasons.push("permission question");
+  if (paragraphs[1] && !allowedQuestions.has(paragraphs[1].toLowerCase())) reasons.push("permission question");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
   if (banned.test(body)) reasons.push("banned phrasing");
   if (/\bcan i show you it\b/i.test(body)) reasons.push("unnatural phrasing");

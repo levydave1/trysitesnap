@@ -194,7 +194,7 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   };
   assert.deepEqual(validateModernEmail(rejected, lead), {
     valid: false,
-    reasons: ["banned phrasing"]
+    reasons: ["permission question"]
   });
   const prompts = [];
   const accepted = {
