@@ -284,7 +284,8 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
       googleBusiness: candidates.filter((candidate) => candidate.source === "google_business").length,
       webResearch: candidates.filter((candidate) => candidate.source === "web_research").length,
       stock: candidates.filter((candidate) => candidate.source === "stock").length,
-      visionAnalyzed: analyses.size
+      visionAnalyzed: analyses.size,
+      visionFailed: Array.isArray(vision?.failedIds) ? vision.failedIds.length : 0
     }
   };
 }

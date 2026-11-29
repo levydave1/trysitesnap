@@ -615,44 +615,74 @@ export function createClaudeTextClient({ apiKey, model, timeoutMs, attempts = 3,
 
 export function createClaudeVisionClient({ apiKey, model, timeoutMs, attempts = 1, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not configured");
-  return {
-    async analyze({ businessName, category, website, candidates }) {
-      const selected = (candidates || []).filter((candidate) => /^https:\/\//i.test(String(candidate?.url || ""))).slice(0, 12);
-      if (!selected.length) return { results: [] };
-      const content = [];
-      for (const candidate of selected) {
-        content.push({
-          type: "text",
-          text: `IMAGE ${candidate.id}\nSource: ${candidate.source}\nPage: ${candidate.pageUrl || ""}\nAlt/context: ${(candidate.alt || candidate.context || "").slice(0, 500)}`
-        });
-        content.push({ type: "image", source: { type: "url", url: candidate.url } });
-      }
+  async function analyzeBatch({ businessName, category, website, candidates }) {
+    const content = [];
+    for (const candidate of candidates) {
       content.push({
         type: "text",
-        text: `Analyze only what is visibly observable in each image for website placement. Business: ${businessName || "unknown"}. Category: ${category || "unknown"}. Official website: ${website || "unknown"}.
+        text: `IMAGE ${candidate.id}\nSource: ${candidate.source}\nPage: ${candidate.pageUrl || ""}\nAlt/context: ${(candidate.alt || candidate.context || "").slice(0, 500)}`
+      });
+      content.push({ type: "image", source: { type: "url", url: candidate.url } });
+    }
+    content.push({
+      type: "text",
+      text: `Analyze only what is visibly observable in each image for website placement. Business: ${businessName || "unknown"}. Category: ${category || "unknown"}. Official website: ${website || "unknown"}.
 
 Return strict JSON only with this shape:
 {"results":[{"id":"image_01","imageType":"storefront|team|service_work|interior|product|generic|logo|screenshot|map|unknown","businessSpecific":0,"visibleText":"","containsBusinessName":false,"looksGeneric":false,"isLogo":false,"isScreenshot":false,"isMap":false,"qualityScore":0,"heroScore":0,"aboutScore":0,"serviceScore":0,"description":""}]}
 
 Use scores from 0 to 100. businessSpecific means visible evidence connects the photo to this business, not merely that the source claims it. A clean storefront, team, real work, recognizable interior or product can score highly. Generic isolated fixtures, anonymous stock-style workers and decorative objects score low for hero. Do not identify people. Include exactly one result for every supplied image ID.`
+    });
+    const payload = await retryingJson("claude", "https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": apiKey
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 2200,
+        temperature: 0.1,
+        system: "You are a conservative visual asset auditor. Never infer business identity without visible evidence. Return valid JSON only.",
+        messages: [{ role: "user", content }]
+      })
+    }, { timeoutMs, fetchImpl, attempts });
+    const output = payload.content?.filter((part) => part.type === "text").map((part) => part.text || "").join("") || "";
+    const parsed = modelJson(output, "claude");
+    const allowed = new Set(candidates.map((candidate) => candidate.id));
+    return (Array.isArray(parsed?.results) ? parsed.results : []).filter((result) => allowed.has(result?.id));
+  }
+  return {
+    async analyze({ businessName, category, website, candidates }) {
+      const selected = (candidates || []).filter((candidate) => /^https:\/\//i.test(String(candidate?.url || ""))).slice(0, 12);
+      if (!selected.length) return { results: [] };
+      const batches = [];
+      for (let index = 0; index < selected.length; index += 2) batches.push(selected.slice(index, index + 2));
+      const batchResults = await Promise.allSettled(batches.map((batch) => analyzeBatch({ businessName, category, website, candidates: batch })));
+      const results = [];
+      batchResults.forEach((result, index) => {
+        if (result.status === "fulfilled") results.push(...result.value);
       });
-      const payload = await retryingJson("claude", "https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "anthropic-version": "2023-06-01",
-          "x-api-key": apiKey
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 5000,
-          temperature: 0.1,
-          system: "You are a conservative visual asset auditor. Never infer business identity without visible evidence. Return valid JSON only.",
-          messages: [{ role: "user", content }]
-        })
-      }, { timeoutMs, fetchImpl, attempts });
-      const output = payload.content?.filter((part) => part.type === "text").map((part) => part.text || "").join("") || "";
-      return modelJson(output, "claude");
+
+      const initiallyAnalyzed = new Set(results.map((result) => result?.id).filter(Boolean));
+      const missing = selected.filter((candidate) => !initiallyAnalyzed.has(candidate.id));
+      if (missing.length) {
+        const recovered = await Promise.allSettled(missing.map((candidate) => analyzeBatch({
+          businessName,
+          category,
+          website,
+          candidates: [candidate]
+        })));
+        recovered.forEach((result) => {
+          if (result.status === "fulfilled") results.push(...result.value);
+        });
+      }
+
+      const uniqueResults = [...new Map(results.filter((result) => result?.id).map((result) => [result.id, result])).values()];
+      if (!uniqueResults.length) throw new Error("Claude image analysis failed for every candidate");
+      const analyzedIds = new Set(uniqueResults.map((result) => result.id));
+      return { results: uniqueResults, failedIds: selected.filter((candidate) => !analyzedIds.has(candidate.id)).map((candidate) => candidate.id) };
     }
   };
 }
