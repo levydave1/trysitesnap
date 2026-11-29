@@ -58,4 +58,13 @@ test("Overture accepts a signed short-lived identity only from its GitHub workfl
     fetchImpl: jwksFetch(scheduled.jwk)
   }), true);
 
+  const promptEval = tokenFor({
+    event_name: "push",
+    workflow_ref: "levydave1/trysitesnap/.github/workflows/email-prompt-eval.yml@refs/heads/main"
+  });
+  assert.equal(await verifyGitHubOidcToken(promptEval.token, {
+    now: 1_795_550_000_000,
+    fetchImpl: jwksFetch(promptEval.jwk)
+  }), true);
+
 });

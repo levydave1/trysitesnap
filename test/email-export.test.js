@@ -8,7 +8,7 @@ import {
   isValidLeadEmail
 } from "../server/email-export.js";
 import { sendEmailPreviewTests } from "../server/email-preview-test.js";
-import { modernClaudePrompt } from "../server/email-prompts.js";
+import { modernClaudePrompt, safeServiceDetail } from "../server/email-prompts.js";
 import { config } from "../server/config.js";
 
 test("02 direct AI clients request the configured models and parse JSON", async () => {
@@ -161,14 +161,27 @@ test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
     website: "https://example.com"
   });
   assert.match(prompt.user, /Family and employment law services/);
-  assert.match(prompt.system, /Never imply that it already exists/);
   assert.match(prompt.system, /Never imply that it already exists/i);
-  assert.match(prompt.system, /concept is free to prepare and view, with no obligation/i);
-  assert.match(prompt.system, /Do not imply that the finished website, launch, domain, or service is free/i);
+  assert.match(prompt.system, /No charge—just a visual idea/i);
+  assert.match(prompt.system, /Do not use "free"/i);
+  assert.match(prompt.system, /finished website, launch, domain, or service has no cost/i);
   assert.match(prompt.system, /No hype.*pricing/i);
-  assert.match(prompt.system, /36 to 46 words/);
-  assert.match(prompt.system, /Never use "free", "offer", "proposal", or "opportunity"/);
+  assert.match(prompt.system, /32 to 50 words/);
+  assert.match(prompt.system, /Never use "free", "offer", "proposal", "opportunity"/);
   assert.match(prompt.system, /Mention the business name once/);
+});
+
+test("02 v2 prompt rejects operational and demographic metadata as personalization", () => {
+  assert.equal(safeServiceDetail("Wheelchair accessible parking lot; Latino-owned"), "");
+  assert.equal(safeServiceDetail("Family and employment law services"), "Family and employment law services");
+  const prompt = modernClaudePrompt({
+    businessName: "Monarch Gardens",
+    category: "Landscaper",
+    city: "Longmont",
+    websiteDescription: "Wheelchair accessible parking lot"
+  });
+  assert.match(prompt.user, /Service\/category: Landscaper/);
+  assert.doesNotMatch(prompt.user, /wheelchair/i);
 });
 
 test("02 preview tests always redirect three generated emails to the approved inbox", async () => {
