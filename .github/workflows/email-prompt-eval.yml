@@ -29,12 +29,12 @@ jobs:
           response="$(curl --silent --show-error \
             -H "Authorization: Bearer $token" \
             -H "Content-Type: application/json" \
-            -d '{"action":"email_prompt_eval","confirm":"EVALUATE_EMAIL_PROMPT","limit":5,"offset":0,"flow":"v2"}' \
+            -d '{"action":"email_prompt_eval","confirm":"EVALUATE_EMAIL_PROMPT","limit":1,"offset":0,"flow":"v2"}' \
             -w $'\n%{http_code}' \
             https://trysitesnap.com/api/02-email-preview-test?pipeline=overture)"
           status="${response##*$'\n'}"
           body="${response%$'\n'*}"
-          RESULT="$body" python -c 'import json,os; r=json.loads(os.environ["RESULT"]); print({k:r.get(k) for k in ("offset","requested","eligible","generated","failed")}); [print("---", item.get("businessName"), "|", item.get("category"), "|", item.get("city"), "\nSUBJECT:", item.get("subject"), "\nBODY:", item.get("body"), "\nSTATUS:", item.get("status"), item.get("code")) for item in r.get("results",[])]'
+          RESULT="$body" python -c 'import json,os; r=json.loads(os.environ["RESULT"]); print({k:r.get(k) for k in ("offset","requested","eligible","generated","failed")}); [print("---", item.get("businessName"), "|", item.get("category"), "|", item.get("city"), "\nSUBJECT:", item.get("subject"), "\nBODY:", item.get("body"), "\nSTATUS:", item.get("status"), item.get("code"), "\nMESSAGE:", item.get("message")) for item in r.get("results",[])]'
           if [ "$status" -ge 400 ]; then
             exit 1
           fi
