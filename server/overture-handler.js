@@ -16,9 +16,9 @@ function decodePart(value) {
   return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
 }
 
-function audienceMatches(value) {
+function audienceMatches(value, expectedAudience) {
   const audiences = Array.isArray(value) ? value : [value];
-  return audiences.includes("sitesnap-overture");
+  return audiences.includes(expectedAudience);
 }
 
 export async function verifyGitHubOidcToken(token, options = {}) {
@@ -30,12 +30,16 @@ export async function verifyGitHubOidcToken(token, options = {}) {
     if (header.alg !== "RS256" || !text(header.kid)) return false;
     const nowSeconds = Math.floor(Number(options.now || Date.now()) / 1000);
     if (claims.iss !== "https://token.actions.githubusercontent.com") return false;
-    if (!audienceMatches(claims.aud)) return false;
+    const expectedAudience = text(options.audience || "sitesnap-overture");
+    const workflowFiles = Array.isArray(options.workflowFiles) && options.workflowFiles.length
+      ? options.workflowFiles.map(text).filter(Boolean)
+      : ["overture-leads.yml"];
+    if (!audienceMatches(claims.aud, expectedAudience)) return false;
     if (claims.repository !== "levydave1/trysitesnap") return false;
     if (claims.ref !== "refs/heads/main") return false;
     const workflowRef = text(claims.workflow_ref);
     const regularWorkflow = ["workflow_dispatch", "schedule"].includes(claims.event_name)
-      && workflowRef.endsWith("/.github/workflows/overture-leads.yml@refs/heads/main");
+      && workflowFiles.some((file) => workflowRef.endsWith(`/.github/workflows/${file}@refs/heads/main`));
     if (!regularWorkflow) return false;
     if (!Number.isFinite(Number(claims.exp)) || nowSeconds >= Number(claims.exp)) return false;
     if (Number.isFinite(Number(claims.nbf)) && nowSeconds < Number(claims.nbf) - 30) return false;
@@ -66,7 +70,9 @@ export async function authorizedOvertureRequest(request) {
   if (!authorization.startsWith("Bearer ")) return false;
   const token = authorization.slice(7);
   if (secret && token === secret) return true;
-  return verifyGitHubOidcToken(token);
+  return verifyGitHubOidcToken(token, {
+    workflowFiles: ["overture-leads.yml", "cold-outreach.yml"]
+  });
 }
 
 function positiveInteger(value, fallback, maximum) {
@@ -150,6 +156,12 @@ export async function overtureHandler(request, response) {
         return response.status(400).json({ success: false, code: "BATCH_EXPORT_CONFIRMATION_REQUIRED" });
       }
       const limit = positiveInteger(request.body?.limit, 5, dependencies.config.emailExport.maxRecords);
+      const dailyLimit = positiveInteger(request.body?.daily_limit, limit, 100);
+      const runLimit = positiveInteger(
+        request.body?.run_limit,
+        Math.min(limit, dependencies.config.emailExport.runLimit),
+        dependencies.config.emailExport.maxRecords
+      );
       const result = await runDailyColdOutreachBatch({
         config: dependencies.config,
         data,
@@ -159,12 +171,13 @@ export async function overtureHandler(request, response) {
         emailQualityGate: dependencies.emailQualityGate,
         instantly: dependencies.instantly
       }, {
-        dailyLimit: limit,
-        runLimit: Math.min(limit, dependencies.config.emailExport.runLimit)
+        dailyLimit,
+        runLimit
       });
       console.log(JSON.stringify({
         event: "staged_instantly_batch_completed",
-        limit,
+        dailyLimit,
+        runLimit,
         verified: result.verification?.approved || 0,
         drafted: result.drafts?.drafted || 0,
         uploaded: result.upload?.uploaded || 0,

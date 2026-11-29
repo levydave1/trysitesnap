@@ -1,9 +1,16 @@
 import { repairFirstSketchTest, resendFirstSketchTestEmail, runFirstSketch, runFirstSketchQueue, verifyTestOpenToken } from "../server/first-sketch.js";
+import { verifyGitHubOidcToken } from "../server/overture-handler.js";
 import { createRuntimeDependencies } from "../server/runtime.js";
 
-function authorized(request) {
+async function authorized(request) {
   const secret = request.method === "GET" ? process.env.CRON_SECRET : process.env.LOCAL_TELEGRAM_RELAY_SECRET;
-  return Boolean(secret) && request.headers?.authorization === `Bearer ${secret}`;
+  const authorization = String(request.headers?.authorization || "").trim();
+  if (Boolean(secret) && authorization === `Bearer ${secret}`) return true;
+  if (request.method !== "GET" || !authorization.startsWith("Bearer ")) return false;
+  return verifyGitHubOidcToken(authorization.slice(7), {
+    audience: "sitesnap-first-sketch",
+    workflowFiles: ["first-sketch-queue.yml"]
+  });
 }
 
 export default async function firstSketchHandler(request, response) {
@@ -55,7 +62,7 @@ export default async function firstSketchHandler(request, response) {
       return response.status(500).json({ success: false, code: "TEST_OPEN_FAILED" });
     }
   }
-  if (!authorized(request)) return response.status(401).json({ success: false, code: "UNAUTHORIZED" });
+  if (!await authorized(request)) return response.status(401).json({ success: false, code: "UNAUTHORIZED" });
 
   const testMode = request.body?.test === true;
   if (!testMode && process.env.SCENARIO_04_MODE !== "live") {
