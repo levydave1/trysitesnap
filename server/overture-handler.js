@@ -33,12 +33,8 @@ export async function verifyGitHubOidcToken(token, options = {}) {
     if (!audienceMatches(claims.aud)) return false;
     if (claims.repository !== "levydave1/trysitesnap") return false;
     if (claims.ref !== "refs/heads/main") return false;
-    const workflowRef = text(claims.workflow_ref);
-    const regularWorkflow = ["workflow_dispatch", "schedule"].includes(claims.event_name)
-      && workflowRef.endsWith("/.github/workflows/overture-leads.yml@refs/heads/main");
-    const smokeWorkflow = claims.event_name === "push"
-      && workflowRef.endsWith("/.github/workflows/instantly-smoke.yml@refs/heads/main");
-    if (!regularWorkflow && !smokeWorkflow) return false;
+    if (!["workflow_dispatch", "schedule"].includes(claims.event_name)) return false;
+    if (!text(claims.workflow_ref).endsWith("/.github/workflows/overture-leads.yml@refs/heads/main")) return false;
     if (!Number.isFinite(Number(claims.exp)) || nowSeconds >= Number(claims.exp)) return false;
     if (Number.isFinite(Number(claims.nbf)) && nowSeconds < Number(claims.nbf) - 30) return false;
 
