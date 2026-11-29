@@ -605,7 +605,7 @@ export function createClaudeTextClient({ apiKey, model, timeoutMs, attempts = 3,
         body: JSON.stringify({
           model,
           max_tokens: maxTokens,
-          temperature,
+          ...(/^claude-[a-z]+-5(?:-|$)/i.test(model) ? {} : { temperature }),
           system,
           messages: [{ role: "user", content: user }]
         })

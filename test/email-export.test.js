@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createClaudeClient, createGroqClient, createGroqTextClient, createInstantlyClient } from "../server/clients.js";
+import { createClaudeClient, createClaudeTextClient, createGroqClient, createGroqTextClient, createInstantlyClient } from "../server/clients.js";
 import {
   generateEmailForLead,
   processEmailExportBatch,
@@ -98,6 +98,21 @@ test("04 Groq text client supports JSON briefs and full HTML output", async () =
   assert.deepEqual(calls[0].body.response_format, { type: "json_object" });
   assert.equal(calls[1].body.max_completion_tokens, 24000);
   assert.equal(calls[1].body.response_format, undefined);
+});
+
+test("04 Claude text client omits deprecated temperature for Claude 5 models", async () => {
+  const calls = [];
+  const fetchImpl = async (_url, options) => {
+    calls.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({ content: [{ type: "text", text: "OK" }] }), { status: 200 });
+  };
+  const haiku = createClaudeTextClient({ apiKey: "claude-secret", model: "claude-haiku-5-5", timeoutMs: 1000, fetchImpl });
+  const sonnet = createClaudeTextClient({ apiKey: "claude-secret", model: "claude-sonnet-4-6", timeoutMs: 1000, fetchImpl });
+
+  assert.equal(await haiku.generate({ system: "audit", user: "html", temperature: 0.1 }), "OK");
+  assert.equal(await sonnet.generate({ system: "html", user: "brief", temperature: 0.4 }), "OK");
+  assert.equal(calls[0].temperature, undefined);
+  assert.equal(calls[1].temperature, 0.4);
 });
 
 test("02 v2 uses one Claude call while legacy uses Groq analysis then Claude", async () => {
