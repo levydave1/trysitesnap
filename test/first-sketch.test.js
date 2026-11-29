@@ -291,6 +291,10 @@ test("04 preserves the Make service/mobile rules and gives both generation stage
   assert.match(prompts.html.system, /first two non-stock services assets/i);
   assert.match(prompts.html.system, /stars must never stack vertically/i);
   assert.match(prompts.html.system, new RegExp(`copyright year only as ${new Date().getUTCFullYear()}`, "i"));
+  assert.match(prompts.html.system, /data-sitesnap-services-intro/);
+  assert.match(prompts.html.system, /data-sitesnap-services-cards/);
+  assert.match(prompts.html.system, /data-sitesnap-service-card/);
+  assert.match(prompts.html.system, /never 5/i);
   assert.match(prompts.audit.system, /SERVICES DESKTOP AND MOBILE QA IS MANDATORY/);
   assert.match(prompts.audit.system, /two cards per row on every viewport/i);
   assert.match(prompts.audit.system, /Remove any separate Location\/Map section/i);
@@ -323,6 +327,27 @@ test("04 repairs a stale footer year with the simple audit model before deployme
   assert.equal(auditCalls, 2);
   assert.match(deps.calls.deployments[0], new RegExp(`© ${currentYear}`));
   assert.doesNotMatch(deps.calls.deployments[0], new RegExp(`© ${staleYear}`));
+});
+
+test("04 repairs a five-card side-by-side Services layout before deployment", async () => {
+  const deps = dependencies();
+  const serviceArticles = (count, marked = false) => Array.from({ length: count }, (_, index) => `<article${marked ? " data-sitesnap-service-card" : ""}><h3>Service ${index + 1}</h3></article>`).join("");
+  const page = ({ count, valid }) => `<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"><div${valid ? " data-sitesnap-services-intro class=\"w-full col-span-full\"" : ""}><h2>Services</h2></div><div${valid ? " data-sitesnap-services-cards class=\"w-full col-span-full\"" : ""}>${serviceArticles(count, valid)}</div></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>`;
+  const invalid = page({ count: 5, valid: false });
+  const repaired = page({ count: 6, valid: true });
+  deps.sketchHtml.generate = async () => invalid;
+  let auditCalls = 0;
+  deps.sketchAudit.generate = async () => {
+    auditCalls += 1;
+    return auditCalls === 1 ? invalid : repaired;
+  };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.equal(result.qualityRepairUsed, true);
+  assert.equal(auditCalls, 2);
+  const servicesHtml = deps.calls.deployments[0].match(/<section id="services">[\s\S]*?<\/section>/i)?.[0] || "";
+  assert.equal((servicesHtml.match(/data-sitesnap-service-card/g) || []).length, 6);
+  assert.match(deps.calls.deployments[0], /data-sitesnap-services-intro class="w-full col-span-full"/);
+  assert.match(deps.calls.deployments[0], /data-sitesnap-services-cards class="w-full col-span-full"/);
 });
 
 test("04 fails closed when stock remains in Services despite two authentic service assets", async () => {
