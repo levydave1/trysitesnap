@@ -205,8 +205,10 @@ test("04 audits only the body for long documents and merges it back into the ori
   deps.pexels.search = async () => ({ photos: [{ src: { large: "https://images.example/roof.jpg" } }, { src: { large: unusedImage } }] });
   deps.sketchHtml.generate = async () => `<!doctype html><html><head><style>${padding}</style></head><body>\n  <!-- internal audit marker -->\n  <header></header>\n  <main><section id="hero"><img src="https://images.example/roof.jpg"></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main>\n  <footer></footer>\n</body></html>`;
   let auditPrompt = "";
-  deps.sketchAudit.generate = async ({ user }) => {
+  let auditSystemPrompt = "";
+  deps.sketchAudit.generate = async ({ user, system }) => {
     auditPrompt = user;
+    auditSystemPrompt = system;
     return '<body><header></header><main><section id="hero"><h1>Body audited</h1></section><section id="services"><article>Service</article></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body>';
   };
   await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
@@ -216,6 +218,10 @@ test("04 audits only the body for long documents and merges it back into the ori
   assert.doesNotMatch(auditPrompt, /unused\.jpg/);
   assert.match(auditPrompt, /images\.example\/roof\.jpg/);
   assert.doesNotMatch(auditPrompt, />\s+</);
+  assert.match(auditSystemPrompt, /SERVICES LAYOUT REPAIR IS REQUIRED ON DESKTOP AND MOBILE/);
+  assert.match(auditSystemPrompt, /full-width block above every service-card grid/i);
+  assert.match(auditSystemPrompt, /CONTACT MAP REPAIR IS REQUIRED/);
+  assert.match(auditSystemPrompt, /#contact must contain exactly one real Google Maps iframe/i);
   assert.match(deps.calls.deployments[0], /<style>\.card\{/);
   assert.match(deps.calls.deployments[0], /Body audited/);
 });
@@ -275,8 +281,14 @@ test("04 preserves the Make service/mobile rules and gives both generation stage
   assert.match(prompts.html.system, /two columns \(grid-cols-2\)/i);
   assert.match(prompts.html.system, /visible foreground photo card/i);
   assert.match(prompts.html.system, /exactly-three-step Process/i);
-  assert.match(prompts.audit.system, /SERVICES MOBILE QA IS MANDATORY/);
-  assert.match(prompts.audit.system, /two per row on mobile/i);
+  assert.match(prompts.html.system, /full-width block above every service-card grid/i);
+  assert.match(prompts.html.system, /Never place the Services intro beside cards/i);
+  assert.match(prompts.html.system, /real Google Maps iframe inside Contact/i);
+  assert.match(prompts.html.system, /map must be inside #contact/i);
+  assert.match(prompts.audit.system, /SERVICES DESKTOP AND MOBILE QA IS MANDATORY/);
+  assert.match(prompts.audit.system, /two cards per row on every viewport/i);
+  assert.match(prompts.audit.system, /Remove any separate Location\/Map section/i);
+  assert.match(prompts.audit.system, /only map is inside #contact/i);
   assert.match(prompts.audit.system, /accessible left\/right mobile controls/i);
   assert.match(prompts.audit.system, /exactly 4 or exactly 6/i);
   assert.match(prompts.brief.system, /BOLD_INDUSTRIAL/);
