@@ -1,4 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  buildImageAssetManifest,
+  buildImageCandidates,
+  discoverWebsiteImageCandidates,
+  orderedManifestImages,
+  visionCandidates
+} from "./image-assets.js";
 
 const recordIdPattern = /^rec[a-zA-Z0-9]{14}$/;
 
@@ -283,7 +290,7 @@ Use only the following controlled design vocabulary so the brief gives the HTML 
 
 Select PALETTE_ID first, then make the actual colors match its name. Use preserve only when the existing colors are already clear and professional, reinterpret when they are useful but need refinement, and replace when they are weak or irrelevant. LUXURY_DARK is reserved for businesses that clearly signal luxury or exclusivity. Explain the category fit and the chosen composition in CLAUDE_DESIGN_INSTRUCTIONS so the next model does not fall back to the same split hero and repeated card grid.
 
-Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
+Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
 
 Return strict JSON only, no markdown, using exactly these keys:
 {"BUSINESS_NAME":"","INDUSTRY":"","PHONE":"","ADDRESS":"","CITY_COUNTRY":"","MAP_URL":"","TAGLINE":"","EXISTING_COLORS":[],"RECOMMENDED_COLORS":[],"PRIMARY_COLOR":"","ACCENT_COLOR":"","BACKGROUND_COLOR":"","TEXT_COLOR":"","ABOUT_US":"","SERVICES":[],"TESTIMONIALS":[],"SOCIAL_PROOF_INSTRUCTIONS":"","visual_keywords":"","imagesArray":[],"DESIGN_ARCHETYPE":"","PALETTE_ID":"","BACKGROUND_MODE":"","NEUTRAL_FAMILY":"","FONT_PAIR":"","LAYOUT_VARIANT":"","HERO_STYLE":"","SECTION_STYLE":"","IMAGE_TREATMENT":"","EXISTING_BRAND_CUES":[],"BRAND_CUE_STRENGTH":"","BRAND_COLOR_STRATEGY":"","UPGRADE_STRATEGY":"","INDUSTRY_FIT_REASON":"","AVOID_COLORS":[],"CLAUDE_DESIGN_INSTRUCTIONS":""}`;
@@ -295,6 +302,7 @@ function htmlSystem() {
 OUTPUT AND SAFETY
 - Return one raw document beginning <!DOCTYPE html> and ending </html>, with a viewport meta tag. No markdown, comments or explanation. Never truncate: simplify decoration and copy before omitting required content.
 - Use only supplied HTTPS photo URLs. Never use screenshots, website previews, UI captures, logos, avatars, maps, icons, SVGs, data URLs or tiny thumbnails as hero/service/about photos.
+- IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url for the Hero, about.url for About when present, and services in their listed order. stockFallbacks may fill only an unassigned service photo. Never replace an assigned authentic business photo with stock because stock looks more polished.
 - Use only tel:, mailto: and internal anchors. Never link to the old business website. Use a third-party booking/order/reservation URL only when the data clearly supplies one.
 - Do not create forms, map iframes, JSON-LD or real icons. In Contact use exactly <div data-map-placeholder="true"></div> when an address exists. Leave icons as contextual [ICON_*] placeholders for QA to replace.
 - Phone href values use digits only; visible US phone numbers omit +1. Important tap targets are at least 44px.
@@ -349,7 +357,7 @@ function fallbackBriefJson(facts) {
   });
 }
 
-function fallbackWebsite(facts, briefJson, images) {
+function fallbackWebsite(facts, briefJson, assets) {
   const brief = JSON.parse(briefJson);
   const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(text(value)) ? text(value) : fallback;
   const primary = color(brief.PRIMARY_COLOR, "#0f766e");
@@ -357,8 +365,10 @@ function fallbackWebsite(facts, briefJson, images) {
   const background = color(brief.BACKGROUND_COLOR, "#f8fafc");
   const phone = localUsPhone(facts.phone);
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
-  const approvedImages = [...new Set(images.filter((url) => /^https:\/\//i.test(url)))].slice(0, 3);
-  const image = approvedImages[0] || "";
+  const approvedImages = Array.isArray(assets)
+    ? [...new Set(assets.filter((url) => /^https:\/\//i.test(url)))].slice(0, 6)
+    : orderedManifestImages(assets).slice(0, 6);
+  const image = Array.isArray(assets) ? (approvedImages[0] || "") : (assets?.hero?.url || approvedImages[0] || "");
   const logo = /^https:\/\//i.test(text(facts.logo)) ? text(facts.logo) : "";
   const serviceValues = Array.isArray(brief.SERVICES) ? brief.SERVICES : [];
   const services = serviceValues.slice(0, 6).map((service) => ({
@@ -582,7 +592,7 @@ function screenshotUrl(accessKey, target, page2 = false) {
 export async function runFirstSketch(recordId, dependencies, options = {}) {
   const id = text(recordId);
   if (!recordIdPattern.test(id)) throw new Error("Invalid Airtable record ID");
-  const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, vercelDelivery, mail, config } = dependencies;
+  const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, sketchVision, vercelDelivery, mail, config } = dependencies;
   if (!mail && !options.skipEmail) throw new Error("Mail relay is not configured");
   const timings = {};
 
@@ -640,19 +650,38 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   if (!facts.businessName) throw new Error("Business name is missing");
   const siteFacts = publicFacts(facts, config.firstSketch.testRecipient);
 
-  const [researchResult, stockResult] = await runStage("research", timings, () => Promise.allSettled([
+  const [researchResult, stockResult, websiteResult] = await runStage("research", timings, () => Promise.allSettled([
     tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Prefer official sources and direct image links.`),
-    pexels.search([facts.category, facts.city, facts.state].filter(Boolean).join(", "), (id.charCodeAt(id.length - 1) % 8) + 1)
+    pexels.search([facts.category, facts.city, facts.state].filter(Boolean).join(", "), (id.charCodeAt(id.length - 1) % 8) + 1),
+    discoverWebsiteImageCandidates(facts.website)
   ]));
   const research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
-  const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected";
+  const websiteCandidates = websiteResult.status === "fulfilled" ? websiteResult.value : [];
+  const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected";
+  const imageCandidates = buildImageCandidates({ facts: siteFacts, research, stock, websiteCandidates });
+  const candidatesToAnalyze = visionCandidates(imageCandidates, 8);
+  let visionProviderFailed = false;
+  let vision = { results: [] };
+  if (sketchVision && candidatesToAnalyze.length) {
+    try {
+      vision = await runStage("image_vision", timings, () => sketchVision.analyze({
+        businessName: facts.businessName,
+        category: facts.category,
+        website: facts.website,
+        candidates: candidatesToAnalyze
+      }));
+    } catch {
+      visionProviderFailed = true;
+    }
+  }
+  const assetManifest = buildImageAssetManifest(imageCandidates, vision, { logo: facts.logo });
   let briefFallbackUsed = false;
   let brief;
   try {
     brief = await runStage("brief", timings, async () => safeJson(await sketchBrief.generate({
       system: briefSystem(),
-      user: `VERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nRESEARCH:\n${researchText(research)}\n\nCreate the strict website brief.`,
+      user: `VERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nRESEARCH:\n${researchText(research)}\n\nCreate the strict website brief and preserve the assigned image roles.`,
       maxTokens: 4096,
       temperature: 0.3,
       json: true
@@ -661,14 +690,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     briefFallbackUsed = true;
     brief = fallbackBriefJson(siteFacts);
   }
-  const images = [...new Set([...pexelsImages(stock), ...(research.images || [])])].filter((url) => /^https:\/\//i.test(url)).slice(0, 30);
   let htmlProviderFailed = false;
   let htmlProviderError = null;
   let claudeOutput = "";
   try {
     claudeOutput = stripHtml(await runStage("html", timings, () => sketchHtml.generate({
       system: htmlSystem(),
-      user: `ORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nPEXELS_IMAGES_AND_BUSINESS_RESEARCH_IMAGES:\n${JSON.stringify(images)}\n\nGenerate the complete website and preserve every required section and mobile rule. If length becomes a concern, shorten copy and decorative details before omitting any required structure. Finish the document through </html>.`,
+      user: `ORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nGenerate the complete website using the assigned image roles and preserve every required section and mobile rule. If length becomes a concern, shorten copy and decorative details before omitting any required structure. Finish the document through </html>.`,
       maxTokens: 16000,
       temperature: 0.4
     })));
@@ -695,7 +723,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     try {
       const auditedRawOutput = stripHtml(await runStage("html_audit", timings, () => sketchAudit.generate({
         system: auditSystem(),
-        user: `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nPEXELS_ARRAY_AND_BUSINESS_PICS:\n${JSON.stringify(images)}\n\nPerform the full minimal QA pass. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
+        user: `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
         maxTokens: 24000,
         temperature: 0.1
       })));
@@ -722,7 +750,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   }
   if (structureError) {
     fallbackUsed = true;
-    auditedOutput = fallbackWebsite(siteFacts, brief, images);
+    auditedOutput = fallbackWebsite(siteFacts, brief, assetManifest);
     structureError = htmlStructureError(auditedOutput);
     if (structureError) {
       const error = new Error(`The fallback website HTML is malformed: ${structureError}`);
@@ -738,12 +766,17 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     suppressedEmails: [config.firstSketch.testRecipient]
   });
   const payload = deploymentPayload(finalHtml);
-  const deployment = await runStage("deploy", timings, () => vercelDelivery.deployHtml(finalHtml, config.vercelDelivery.projectName));
-  if (!deployment.id || !deployment.url) throw new Error("Vercel did not return a deployment ID and URL");
-  await runStage("deploy_ready", timings, () => vercelDelivery.waitUntilReady(deployment.id, { attempts: 45, intervalMs: 1500 }));
-  const draftUrl = `https://${text(deployment.url).replace(/^https?:\/\//, "")}`;
+  let deployment = { id: null, url: null };
+  let draftUrl = null;
+  if (!options.skipDeploy) {
+    if (!vercelDelivery) throw new Error("Vercel delivery is not configured");
+    deployment = await runStage("deploy", timings, () => vercelDelivery.deployHtml(finalHtml, config.vercelDelivery.projectName));
+    if (!deployment.id || !deployment.url) throw new Error("Vercel did not return a deployment ID and URL");
+    await runStage("deploy_ready", timings, () => vercelDelivery.waitUntilReady(deployment.id, { attempts: 45, intervalMs: 1500 }));
+    draftUrl = `https://${text(deployment.url).replace(/^https?:\/\//, "")}`;
+  }
 
-  if (!options.testMode) {
+  if (!options.testMode && !options.skipDeploy) {
     const fields = config.firstSketch.fields;
     const update = {
       [fields.customerEmail]: facts.email,
@@ -762,7 +795,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     await runStage("airtable_update", timings, () => airtable.updateRecord(id, update));
   }
 
-  const emailSkipped = Boolean(options.skipEmail);
+  const emailSkipped = Boolean(options.skipEmail || options.skipDeploy);
   const emailRedirected = !emailSkipped && Boolean(options.testMode || options.redirectEmail);
   const recipient = emailSkipped ? null : (emailRedirected ? config.firstSketch.testRecipient : facts.email);
   if (!emailSkipped) {
@@ -793,10 +826,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       auditClosingTagsRecovered,
       sourceHtmlLength,
       auditHtmlLength,
-      htmlProviderError
+      htmlProviderError,
+      visionProviderFailed,
+      imageAssets: assetManifest,
+      ...(options.includeHtml ? { html: finalHtml } : {})
     } : {}),
     timings,
-    airtableUpdated: !options.testMode,
+    airtableUpdated: !options.testMode && !options.skipDeploy,
     notificationSent: false
   };
 }

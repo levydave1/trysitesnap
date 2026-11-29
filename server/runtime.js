@@ -2,6 +2,7 @@ import {
   createAirtableClient,
   createClaudeClient,
   createClaudeTextClient,
+  createClaudeVisionClient,
   createCloudflareClient,
   createGroqClient,
   createGroqTextClient,
@@ -110,6 +111,12 @@ export function createRuntimeDependencies(needs = {}) {
       apiKey: process.env.ANTHROPIC_API_KEY,
       model: config.firstSketch.htmlModel,
       timeoutMs: 150000,
+      attempts: 1
+    });
+    dependencies.sketchVision = createClaudeVisionClient({
+      apiKey: process.env.ANTHROPIC_API_KEY,
+      model: config.firstSketch.htmlModel,
+      timeoutMs: 90000,
       attempts: 1
     });
     dependencies.sketchAudit = createGroqTextClient({

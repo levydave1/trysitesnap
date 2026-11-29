@@ -365,10 +365,35 @@ export async function leadDashboardHandler(request, response) {
         sketchBrief: runtime.sketchBrief,
         sketchHtml: runtime.sketchHtml,
         sketchAudit: runtime.sketchAudit,
+        sketchVision: runtime.sketchVision,
         vercelDelivery: runtime.vercelDelivery,
         mail: null
       }, { testMode: true, skipEmail: true });
       console.log(JSON.stringify({ event: "first_sketch_dashboard_test_completed", ...result }));
+      return response.status(200).json(result);
+    }
+    if (request.method === "POST" && action === "first_sketch_local_test") {
+      if (request.body?.confirm !== "GENERATE_FIRST_SKETCH_LOCAL_TEST") {
+        return response.status(400).json({ success: false, code: "FIRST_SKETCH_LOCAL_TEST_CONFIRMATION_REQUIRED" });
+      }
+      const recordId = text(request.body?.record_id);
+      const runtime = createRuntimeDependencies({ airtable: true, firstSketch: true });
+      const result = await runFirstSketch(recordId, {
+        config: runtime.config,
+        airtable: runtime.airtable,
+        tavily: runtime.tavily,
+        pexels: runtime.pexels,
+        sketchBrief: runtime.sketchBrief,
+        sketchHtml: runtime.sketchHtml,
+        sketchAudit: runtime.sketchAudit,
+        sketchVision: runtime.sketchVision,
+        mail: null
+      }, { testMode: true, skipEmail: true, skipDeploy: true, includeHtml: true });
+      console.log(JSON.stringify({
+        event: "first_sketch_dashboard_local_test_completed",
+        ...result,
+        html: undefined
+      }));
       return response.status(200).json(result);
     }
     if (request.method === "POST" && action === "verification_results") {
@@ -424,7 +449,7 @@ export async function leadDashboardHandler(request, response) {
     return response.status(500).json({
       success: false,
       code: error.code || "LEAD_DASHBOARD_FAILED",
-      ...(action === "first_sketch_test" ? {
+      ...(new Set(["first_sketch_test", "first_sketch_local_test"]).has(action) ? {
         stage: error.stage || null,
         upstreamStatus: error.upstreamStatus || null,
         details: text(error.upstreamDetails || error.message).slice(0, 300)

@@ -87,6 +87,25 @@ test("04 no-email test mode deploys without contacting any recipient", async () 
   assert.equal(result.draftUrl, "https://preview.vercel.app");
 });
 
+test("04 local-only test returns HTML without deploying, emailing or writing records", async () => {
+  const deps = dependencies({ mail: null, vercelDelivery: null });
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, {
+    testMode: true,
+    skipEmail: true,
+    skipDeploy: true,
+    includeHtml: true
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.draftUrl, null);
+  assert.equal(result.deploymentId, null);
+  assert.equal(result.emailSkipped, true);
+  assert.equal(result.airtableUpdated, false);
+  assert.match(result.html, /<!doctype html>/i);
+  assert.equal(deps.calls.deployments.length, 0);
+  assert.equal(deps.calls.updates.length, 0);
+  assert.equal(deps.calls.mail.length, 0);
+});
+
 test("04 never publishes the internal test recipient as business contact data", async () => {
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
