@@ -592,6 +592,8 @@ export function createGroqClient({ apiKey, model, timeoutMs, minIntervalMs = 0, 
 export function createClaudeTextClient({ apiKey, model, timeoutMs, attempts = 3, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not configured");
   return {
+    provider: "claude",
+    model,
     async generate({ system, user, maxTokens = 10000, temperature = 0.4 }) {
       const payload = await retryingJson("claude", "https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -690,6 +692,8 @@ Use scores from 0 to 100. businessSpecific means visible evidence connects the p
 export function createGroqTextClient({ apiKey, model, timeoutMs, attempts = 4, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("GROQ_API_KEY is not configured");
   return {
+    provider: "groq",
+    model,
     async generate({ system, user, maxTokens = 10000, temperature = 0.3, json = false }) {
       const payload = await retryingJson("groq", "https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",

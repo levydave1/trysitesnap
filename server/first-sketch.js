@@ -857,6 +857,14 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       throw error;
     }
   }
+  if (repairProviderFailed) {
+    const error = new Error("The website quality audit did not complete, so the draft was not deployed");
+    error.code = "SCENARIO_04_AUDIT_FAILED";
+    error.stage = "html_audit";
+    error.upstreamStatus = repairProviderError?.upstreamStatus || null;
+    error.upstreamDetails = repairProviderError?.details || "HTML audit provider failed";
+    throw error;
+  }
   const finalHtml = injectSiteSnapControls(auditedOutput, id, siteFacts, {
     trackOpen: !options.testMode,
     testMode: Boolean(options.testMode),
@@ -916,8 +924,14 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     fallbackUsed,
     researchFallbackUsed,
     briefFallbackUsed,
+    briefProvider: text(sketchBrief?.provider, "unknown"),
+    briefModel: text(sketchBrief?.model, "unknown"),
     htmlProviderFailed,
+    htmlProvider: text(sketchHtml?.provider, "unknown"),
+    htmlModel: text(sketchHtml?.model, "unknown"),
     repairProviderFailed,
+    auditProvider: text(sketchAudit?.provider, "unknown"),
+    auditModel: text(sketchAudit?.model, "unknown"),
     ...(options.testMode ? {
       sourceStructureError,
       auditStructureError,

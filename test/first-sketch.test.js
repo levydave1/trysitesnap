@@ -226,15 +226,15 @@ test("04 audits only the body for long documents and merges it back into the ori
   assert.match(deps.calls.deployments[0], /Body audited/);
 });
 
-test("04 keeps a recoverable Claude document when Groq audit is unavailable", async () => {
+test("04 fails closed instead of deploying an unaudited Claude document", async () => {
   const deps = dependencies();
   deps.sketchHtml.generate = async () => '<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer>';
   deps.sketchAudit.generate = async () => { throw new Error("audit unavailable"); };
-  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
-  assert.equal(result.repairProviderFailed, true);
-  assert.equal(result.fallbackUsed, false);
-  assert.match(deps.calls.deployments[0], /<section id="hero">/);
-  assert.match(deps.calls.deployments[0], /<\/body>\s*<\/html>/i);
+  await assert.rejects(
+    runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true }),
+    (error) => error.code === "SCENARIO_04_AUDIT_FAILED" && error.stage === "html_audit"
+  );
+  assert.equal(deps.calls.deployments.length, 0);
 });
 
 test("04 deploys a complete deterministic fallback when the repair remains truncated", async () => {

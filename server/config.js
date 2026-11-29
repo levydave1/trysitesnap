@@ -99,9 +99,9 @@ export const config = Object.freeze({
     claudeModel: "claude-sonnet-4-6"
   },
   firstSketch: {
-    briefModel: "openai/gpt-oss-20b",
+    briefModel: "claude-haiku-5-5",
     htmlModel: "claude-sonnet-4-6",
-    auditModel: "openai/gpt-oss-20b",
+    auditModel: "claude-haiku-5-5",
     testRecipient: "levy.dave.1@gmail.com",
     fields: {
       customerEmail: "fld05Dw3vwFAXFPu9",

@@ -5,7 +5,6 @@ import {
   createClaudeVisionClient,
   createCloudflareClient,
   createGroqClient,
-  createGroqTextClient,
   createInstantlyClient,
   createMailRelayClient,
   createMillionVerifierClient,
@@ -101,11 +100,11 @@ export function createRuntimeDependencies(needs = {}) {
       apiKey: process.env.PEXELS_API_KEY,
       timeoutMs: config.upstreamTimeoutMs
     });
-    dependencies.sketchBrief = createGroqTextClient({
-      apiKey: process.env.GROQ_API_KEY,
+    dependencies.sketchBrief = createClaudeTextClient({
+      apiKey: process.env.ANTHROPIC_API_KEY,
       model: config.firstSketch.briefModel,
       timeoutMs: 75000,
-      attempts: 1
+      attempts: 2
     });
     dependencies.sketchHtml = createClaudeTextClient({
       apiKey: process.env.ANTHROPIC_API_KEY,
@@ -119,11 +118,11 @@ export function createRuntimeDependencies(needs = {}) {
       timeoutMs: 90000,
       attempts: 1
     });
-    dependencies.sketchAudit = createGroqTextClient({
-      apiKey: process.env.GROQ_API_KEY,
+    dependencies.sketchAudit = createClaudeTextClient({
+      apiKey: process.env.ANTHROPIC_API_KEY,
       model: config.firstSketch.auditModel,
       timeoutMs: 120000,
-      attempts: 1
+      attempts: 2
     });
   }
   if (needs.vercelDelivery) {
