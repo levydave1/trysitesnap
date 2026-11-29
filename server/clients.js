@@ -755,6 +755,13 @@ export function createPexelsClient({ apiKey, timeoutMs, fetchImpl = fetch }) {
 export function createInstantlyClient({ apiKey, timeoutMs, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("INSTANTLY_API_KEY is not configured");
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  const get = (path, query = {}) => {
+    const url = new URL(`https://api.instantly.ai/api/v2/${path}`);
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
+    }
+    return retryingJson("instantly", url, { headers }, { timeoutMs, fetchImpl });
+  };
   return {
     async createLead(lead) {
       return retryingJson("instantly", "https://api.instantly.ai/api/v2/leads", {
@@ -768,6 +775,32 @@ export function createInstantlyClient({ apiKey, timeoutMs, fetchImpl = fetch }) 
         method: "POST",
         headers,
         body: JSON.stringify(query)
+      }, { timeoutMs, fetchImpl });
+    },
+    async listAccounts(query = {}) {
+      return get("accounts", { limit: 100, ...query });
+    },
+    async listWebhooks(query = {}) {
+      return get("webhooks", { limit: 100, ...query });
+    },
+    async createWebhook(webhook) {
+      return retryingJson("instantly", "https://api.instantly.ai/api/v2/webhooks", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(webhook)
+      }, { timeoutMs, fetchImpl });
+    },
+    async getEmail(id) {
+      return get(`emails/${encodeURIComponent(id)}`);
+    },
+    async listEmails(query = {}) {
+      return get("emails", query);
+    },
+    async replyToEmail(message) {
+      return retryingJson("instantly", "https://api.instantly.ai/api/v2/emails/reply", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(message)
       }, { timeoutMs, fetchImpl });
     }
   };

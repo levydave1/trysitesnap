@@ -1,6 +1,4 @@
-import { processEmailExportBatch, isLocalNoon, normalizeEmailFlow } from "./email-export.js";
-import { recoverLatestOutscraperImport } from "./outscraper-webhook.js";
-import { runOutscraperWatchdog } from "./outscraper-watchdog.js";
+import { runDailyColdOutreachBatch } from "./backlog-preparation.js";
 import { createRuntimeDependencies } from "./runtime.js";
 
 function authorized(request) {
@@ -13,8 +11,8 @@ function number(value, fallback) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function isForceExportRequest(request) {
-  return request.query?.force_export === "1" || /[?&]force_export=1(?:&|$)/.test(request.url || "");
+export function isForceExportRequest() {
+  return false;
 }
 
 export async function emailExportHandler(request, response) {
@@ -27,70 +25,55 @@ export async function emailExportHandler(request, response) {
   if (!authorized(request)) return response.status(401).json({ success: false, code: "UNAUTHORIZED" });
 
   try {
-    const watchdogRequested = request.query?.watchdog === "1" || /[?&]watchdog=1(?:&|$)/.test(request.url || "");
-    if (watchdogRequested) {
-      const watchdogDependencies = createRuntimeDependencies({ airtable: true, outscraper: true, notifications: true });
-      const result = await runOutscraperWatchdog(request, watchdogDependencies, {
-        backfillRequestId: request.query?.backfill
-      });
-      console.log(JSON.stringify({ event: "outscraper_watchdog_completed", ...result }));
-      return response.status(200).json(result);
-    }
-
-    const flow = normalizeEmailFlow(request.body?.flow || process.env.EMAIL_EXPORT_FLOW);
-    const dependencies = createRuntimeDependencies({ airtable: true, outscraper: true, emailExport: true, emailFlow: flow, notifications: true });
-    const localNoon = isLocalNoon(new Date(), dependencies.config.emailExport.timezone);
-    const forceExportRequested = isForceExportRequest(request);
-    if (request.method === "GET" || request.body?.recover_outscraper === true) {
-      const recovery = await recoverLatestOutscraperImport(dependencies, { notify: true });
-      console.log(JSON.stringify({
-        event: "outscraper_daily_recovery_completed",
-        recovered: recovery.recovered,
-        inspected: recovery.inspected,
-        created: recovery.result?.created || 0
-      }));
-      if (request.method === "GET" && !localNoon && !forceExportRequested) {
-        return response.status(200).json({
-          success: true,
-          recoveryOnly: true,
-          recovered: recovery.recovered,
-          inspected: recovery.inspected,
-          created: recovery.result?.created || 0
-        });
-      }
-    }
-    const configuredLimit = number(process.env.EMAIL_EXPORT_MAX_RECORDS, dependencies.config.emailExport.maxRecords);
-    const result = await processEmailExportBatch(dependencies, {
-      maxRecords: number(request.body?.max_records ?? request.query?.max_records, configuredLimit),
-      recordId: request.body?.record_id || undefined,
-      flow,
-      notify: request.body?.notify !== false
+    const runtime = createRuntimeDependencies({
+      airtable: true,
+      millionVerifier: true,
+      emailDraft: true,
+      instantly: true,
+      notifications: true
+    });
+    const result = await runDailyColdOutreachBatch({
+      config: runtime.config,
+      data: runtime.airtable,
+      millionVerifier: runtime.millionVerifier,
+      claude: runtime.claude,
+      groq: runtime.groq,
+      emailQualityGate: runtime.emailQualityGate,
+      instantly: runtime.instantly
+    }, {
+      dailyLimit: number(request.body?.daily_limit ?? request.query?.daily_limit, runtime.config.emailExport.dailyLimit),
+      runLimit: number(request.body?.run_limit ?? request.query?.run_limit, runtime.config.emailExport.runLimit),
+      verificationConcurrency: 2,
+      draftConcurrency: 3,
+      uploadConcurrency: 2
     });
     console.log(JSON.stringify({
-      event: "scenario_02_completed",
-      flow: result.flow,
-      candidates: result.candidates,
-      exported: result.exported,
-      skipped: result.skipped,
-      skippedUnverified: result.skippedUnverified,
-      failed: result.failed,
-      deferred: result.deferred,
-      stoppedBy: result.stoppedBy,
-      failures: result.results.filter((item) => item.status === "failed").map((item) => ({
-        recordId: item.recordId,
-        stage: item.stage,
-        code: item.code,
-        upstreamStatus: item.upstreamStatus
-      })).slice(0, 20)
+      event: "cold_outreach_batch_completed",
+      dailyLimit: result.dailyLimit,
+      uploadedToday: result.uploadedToday,
+      remainingBeforeRun: result.remainingBeforeRun,
+      verified: result.verification?.approved || 0,
+      drafted: result.drafts?.drafted || 0,
+      uploaded: result.upload?.uploaded || 0,
+      failed: result.upload?.failed || 0
     }));
-    return response.status(result.failed ? 207 : 200).json(result);
+    if (result.upload?.uploaded) {
+      await runtime.telegram?.send([
+        "SiteSnap cold outreach batch",
+        `Verified: ${result.verification?.approved || 0}`,
+        `Drafted: ${result.drafts?.drafted || 0}`,
+        `Queued in Instantly: ${result.upload.uploaded}`,
+        `Daily total before this run: ${result.uploadedToday}`
+      ].join("\n")).catch(() => undefined);
+    }
+    return response.status(result.upload?.failed ? 207 : 200).json(result);
   } catch (error) {
     console.error(JSON.stringify({
-      event: "scenario_02_failed",
-      code: error.code || "SCENARIO_02_FAILED",
+      event: "cold_outreach_batch_failed",
+      code: error.code || "COLD_OUTREACH_BATCH_FAILED",
       message: String(error.message || "").slice(0, 300),
       upstreamStatus: error.upstreamStatus || null
     }));
-    return response.status(500).json({ success: false, code: error.code || "SCENARIO_02_FAILED" });
+    return response.status(500).json({ success: false, code: error.code || "COLD_OUTREACH_BATCH_FAILED" });
   }
 }

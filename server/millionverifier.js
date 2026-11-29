@@ -96,6 +96,11 @@ export async function verifyPendingEmails(dependencies, options = {}) {
   const requestedId = text(options.recordId);
   const requested = requestedId ? records.filter((record) => record.id === requestedId) : records;
   const sourceSystem = lower(options.sourceSystem) || "overture";
+  const sourceSystems = new Set(
+    Array.isArray(options.sourceSystems) && options.sourceSystems.length
+      ? options.sourceSystems.map(lower).filter(Boolean)
+      : [sourceSystem]
+  );
   const hasEligibleRecordFilter = options.eligibleRecordIds instanceof Set || Array.isArray(options.eligibleRecordIds);
   const eligibleRecordIds = options.eligibleRecordIds instanceof Set
     ? options.eligibleRecordIds
@@ -114,7 +119,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
   }
   const limit = requestedId ? 1 : Math.max(1, Math.min(100, Number(options.limit) || settings.batchLimit));
   const selected = requested
-    .filter((record) => lower(record.fields?.["Source System"]) === sourceSystem)
+    .filter((record) => sourceSystems.has(lower(record.fields?.["Source System"])))
     .filter((record) => hasEligibleRecordFilter
       ? eligibleRecordIds.has(record.id)
       : lower(record.fields?.["Lead Decision"]) === "pending_verification")
@@ -142,7 +147,8 @@ export async function verifyPendingEmails(dependencies, options = {}) {
     if (!email) {
       updates = rejectedFields(now, "EMAIL_MISSING", "No email address to verify", attempts);
       outcome = "rejected";
-    } else if ((emailOwners.get(email) || []).length > 1) {
+    } else if ((emailOwners.get(email) || []).length > 1
+      && (!options.allowCanonicalDuplicates || (emailOwners.get(email) || [])[0] !== record.id)) {
       updates = rejectedFields(now, "DUPLICATE_EMAIL", "Email already belongs to another lead", attempts);
       outcome = "rejected";
     } else {
@@ -194,7 +200,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
               }], dependencies, {
                 now,
                 records: [record],
-                allowedSourceSystems: [sourceSystem]
+                allowedSourceSystems: [...sourceSystems]
               });
               summary.updated += 1;
               outcome = CURRENT_GOOD.has(status) ? "approved" : "rejected";

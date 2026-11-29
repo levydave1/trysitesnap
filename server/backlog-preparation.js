@@ -1,9 +1,9 @@
-import { generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
+import { ensureInstantlyLead, generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
 import { verifyPendingEmails } from "./millionverifier.js";
 
 const CONTACTED_STATUSES = new Set(["queued", "sent", "delivered", "replied"]);
 const APPROVED_VERIFICATION = new Set(["GOOD", "OK"]);
-const DRAFT_VERSION = "v2-backlog-2026-11-25";
+const DRAFT_VERSION = "v3-reply-first-2026-11-29";
 
 function text(value) {
   return String(value ?? "").trim();
@@ -41,7 +41,7 @@ function threadIndex(threadRecords) {
     const status = lower(fields["Reply Status"]);
     const ids = linkedIds(fields["Business ID"]);
     const email = lower(fields["To Email"]);
-    if (status === "draft") {
+    if (status === "draft" && text(fields["Draft Prompt Version"]) === DRAFT_VERSION) {
       ids.forEach((id) => draftIds.add(id));
       if (email) draftEmails.add(email);
       continue;
@@ -59,10 +59,6 @@ function wasContacted(record, index) {
   return index.contactedIds.has(record.id) || (email && index.contactedEmails.has(email));
 }
 
-function isOutscraper(record) {
-  return lower(record.fields?.["Source System"]) === "outscraper";
-}
-
 function isDraftableBacklogSource(record) {
   return ["outscraper", "overture"].includes(lower(record.fields?.["Source System"]));
 }
@@ -76,13 +72,20 @@ function recentRetry(fields, now, cooldownHours = 24) {
 function verificationCandidates(rawRecords, threadRecords, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const index = threadIndex(threadRecords);
-  return (rawRecords || []).filter((record) => {
+  const candidates = (rawRecords || []).filter((record) => {
     const fields = record.fields || {};
-    if (!isOutscraper(record) || wasContacted(record, index) || !lower(fields.Email)) return false;
+    if (!isDraftableBacklogSource(record) || wasContacted(record, index) || !lower(fields.Email)) return false;
     if (["approved", "rejected"].includes(lower(fields["Lead Decision"]))) return false;
     if (["verified", "rejected"].includes(lower(fields["Email Status"]))) return false;
     return !recentRetry(fields, now);
   }).sort((left, right) => String(left.createdTime || "").localeCompare(String(right.createdTime || "")) || left.id.localeCompare(right.id));
+  const seen = new Set();
+  return candidates.filter((record) => {
+    const email = lower(record.fields?.Email);
+    if (seen.has(email)) return false;
+    seen.add(email);
+    return true;
+  });
 }
 
 function safeCurrentVerification(fields, now, maxAgeDays) {
@@ -113,8 +116,8 @@ async function loadRecords(dependencies) {
   const [rawRecords, threadRecords] = await Promise.all([
     dependencies.data.listRecords(rawTableId),
     dependencies.data.listRecords(threadTableId, { fields: [
-      "Business ID", "To Email", "Reply Status", "Subject", "Email Body",
-      "Draft Source", "Draft Model Provider"
+      "Business ID", "To Email", "Reply Status", "Subject", "Body",
+      "Draft Source", "Draft Model Provider", "Draft Prompt Version", "Queued At", "Instantly Lead ID"
     ] })
   ]);
   return { rawRecords, threadRecords, rawTableId, threadTableId };
@@ -135,9 +138,9 @@ export async function auditExistingBacklog(dependencies, options = {}) {
     ? options
     : await loadRecords(dependencies);
   const index = threadIndex(threadRecords);
-  const outscraper = rawRecords.filter(isOutscraper);
+  const outscraper = rawRecords.filter((record) => lower(record.fields?.["Source System"]) === "outscraper");
   const overture = rawRecords.filter((record) => lower(record.fields?.["Source System"]) === "overture");
-  const untouched = outscraper.filter((record) => !wasContacted(record, index));
+  const untouched = [...outscraper, ...overture].filter((record) => !wasContacted(record, index));
   const withEmail = untouched.filter((record) => lower(record.fields?.Email));
   const withoutEmail = untouched.filter((record) => !lower(record.fields?.Email));
   const duplicateEmails = duplicateEmailSummary(withEmail);
@@ -168,8 +171,9 @@ export async function verifyExistingBacklog(dependencies, options = {}) {
   const selected = candidates.slice(0, limit);
   const result = await verifyPendingEmails(dependencies, {
     records: loaded.rawRecords,
-    sourceSystem: "outscraper",
+    sourceSystems: ["outscraper", "overture"],
     eligibleRecordIds: new Set(selected.map((record) => record.id)),
+    allowCanonicalDuplicates: true,
     limit,
     concurrency: options.concurrency,
     dryRun: options.dryRun,
@@ -201,14 +205,20 @@ function claudeCreditExhausted(error) {
 async function generateBacklogEmail(dependencies, lead) {
   try {
     return {
-      ...(await generateEmailForLead({ claude: dependencies.claude }, lead, "v2")),
+      ...(await generateEmailForLead({
+        claude: dependencies.claude,
+        emailQualityGate: Boolean(dependencies.emailQualityGate)
+      }, lead, "v2")),
       provider: "claude"
     };
   } catch (error) {
     if (!claudeCreditExhausted(error)) throw error;
     if (!dependencies.groq) throw error;
     return {
-      ...(await generateEmailForLead({ claude: dependencies.groq }, lead, "v2")),
+      ...(await generateEmailForLead({
+        claude: dependencies.groq,
+        emailQualityGate: Boolean(dependencies.emailQualityGate)
+      }, lead, "v2")),
       provider: "groq"
     };
   }
@@ -273,6 +283,199 @@ export async function prepareExistingBacklogDrafts(dependencies, options = {}) {
     summary.results.push(result);
   }
   return summary;
+}
+
+async function bulkUpdate(data, tableId, updates) {
+  if (!updates.length) return [];
+  if (typeof data.updateRecordsInTable === "function") {
+    const results = [];
+    for (let index = 0; index < updates.length; index += 1000) {
+      results.push(...await data.updateRecordsInTable(tableId, updates.slice(index, index + 1000)));
+    }
+    return results;
+  }
+  return mapConcurrent(updates, 5, (update) => data.updateRecordInTable(tableId, update.id, update.fields));
+}
+
+export async function markExistingUnsentBacklog(dependencies, options = {}) {
+  const loaded = options.rawRecords && options.threadRecords ? options : await loadRecords(dependencies);
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const index = threadIndex(loaded.threadRecords);
+  const ordered = loaded.rawRecords
+    .filter(isDraftableBacklogSource)
+    .sort((left, right) => String(left.createdTime || "").localeCompare(String(right.createdTime || "")) || left.id.localeCompare(right.id));
+  const canonicalByEmail = new Map();
+  for (const record of ordered) {
+    const email = lower(record.fields?.Email);
+    if (email && !canonicalByEmail.has(email)) canonicalByEmail.set(email, record.id);
+  }
+  const counts = {};
+  const updates = [];
+  const maxAgeDays = Math.max(1, Number(options.maxAgeDays) || dependencies.config.millionVerifier.maxAgeDays);
+  for (const record of ordered) {
+    const fields = record.fields || {};
+    const email = lower(fields.Email);
+    let status;
+    if (wasContacted(record, index)) status = "queued_in_instantly";
+    else if (!email) status = "missing_email";
+    else if (canonicalByEmail.get(email) !== record.id) status = "duplicate_blocked";
+    else if (["rejected", "invalid"].includes(lower(fields["Lead Decision"])) || lower(fields["Email Status"]) === "rejected") status = "rejected_verification";
+    else if (safeCurrentVerification(fields, now, maxAgeDays)) {
+      status = index.draftIds.has(record.id) || index.draftEmails.has(email) ? "draft_ready" : "ready_for_copy";
+    } else status = "pending_verification";
+    counts[status] = (counts[status] || 0) + 1;
+    if (lower(fields["Cold Outreach Queue"]) !== status) {
+      updates.push({
+        id: record.id,
+        fields: {
+          "Cold Outreach Queue": status,
+          "Cold Outreach Updated At": now.toISOString()
+        }
+      });
+    }
+  }
+  if (!options.dryRun) await bulkUpdate(dependencies.data, loaded.rawTableId, updates);
+  return {
+    success: true,
+    dryRun: Boolean(options.dryRun),
+    scanned: ordered.length,
+    marked: updates.length,
+    counts
+  };
+}
+
+function localDateKey(date, timeZone) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(date);
+}
+
+function preparedDrafts(rawRecords, threadRecords, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const maxAgeDays = Math.max(1, Number(options.maxAgeDays) || 30);
+  const rawById = new Map(rawRecords.map((record) => [record.id, record]));
+  return (threadRecords || []).map((thread) => {
+    const rawId = linkedIds(thread.fields?.["Business ID"])[0];
+    return { thread, raw: rawById.get(rawId) };
+  }).filter(({ thread, raw }) => {
+    if (!raw || lower(thread.fields?.["Reply Status"]) !== "draft") return false;
+    if (text(thread.fields?.["Draft Prompt Version"]) !== DRAFT_VERSION) return false;
+    if (!text(thread.fields?.Subject) || !text(thread.fields?.Body)) return false;
+    return safeCurrentVerification(raw.fields || {}, now, maxAgeDays);
+  }).sort((left, right) => String(left.thread.createdTime || "").localeCompare(String(right.thread.createdTime || "")) || left.thread.id.localeCompare(right.thread.id));
+}
+
+export async function uploadPreparedBacklogDrafts(dependencies, options = {}) {
+  const loaded = options.rawRecords && options.threadRecords ? options : await loadRecords(dependencies);
+  const limit = Math.max(1, Math.min(50, Number(options.limit) || 10));
+  const selected = preparedDrafts(loaded.rawRecords, loaded.threadRecords, options).slice(0, limit);
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const summary = { success: true, selected: selected.length, uploaded: 0, failed: 0, results: [] };
+  if (options.dryRun) return { ...summary, dryRun: true };
+  const tf = dependencies.config.airtable.emailThreadFields;
+  const results = await mapConcurrent(selected, Math.max(1, Math.min(3, Number(options.concurrency) || 2)), async ({ thread, raw }) => {
+    const lead = leadFromEmailRecord(raw);
+    try {
+      const instantLead = await ensureInstantlyLead(dependencies.instantly, {
+        campaign: dependencies.config.emailExport.campaignId,
+        email: lead.email,
+        website: lead.website || null,
+        last_name: lead.lastName || null,
+        first_name: lead.firstName || null,
+        company_name: lead.businessName || null,
+        custom_variables: {
+          city: lead.city,
+          subject: text(thread.fields?.Subject),
+          emailBody: text(thread.fields?.Body),
+          businessId: raw.id,
+          airtableRecordId: raw.id,
+          websiteGenerator: lead.websiteGenerator
+        },
+        skip_if_in_workspace: true,
+        skip_if_in_campaign: true,
+        verify_leads_on_import: false
+      }, lead.email, dependencies.config.emailExport.campaignId);
+      await dependencies.data.updateRecordInTable(loaded.threadTableId, thread.id, {
+        [tf.status]: "queued",
+        [tf.instantlyLeadId]: instantLead.id,
+        "Queued At": now.toISOString()
+      });
+      await dependencies.data.updateRecordInTable(loaded.rawTableId, raw.id, {
+        "Cold Outreach Queue": "queued_in_instantly",
+        "Instantly Lead ID": instantLead.id,
+        "Instantly Queued At": now.toISOString(),
+        "Cold Outreach Updated At": now.toISOString()
+      });
+      return { recordId: raw.id, threadId: thread.id, instantlyLeadId: instantLead.id, outcome: "uploaded" };
+    } catch (error) {
+      await dependencies.data.updateRecordInTable(loaded.rawTableId, raw.id, {
+        "Cold Outreach Queue": "upload_retry",
+        "Cold Outreach Error": text(error.message).slice(0, 300),
+        "Cold Outreach Updated At": now.toISOString()
+      });
+      return { recordId: raw.id, threadId: thread.id, outcome: "failed", code: error.code || "INSTANTLY_UPLOAD_FAILED" };
+    }
+  });
+  for (const result of results) {
+    if (result.outcome === "uploaded") summary.uploaded += 1;
+    else summary.failed += 1;
+    summary.results.push(result);
+  }
+  return summary;
+}
+
+export async function runDailyColdOutreachBatch(dependencies, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const dailyLimit = Math.max(1, Math.min(100, Number(options.dailyLimit) || dependencies.config.emailExport.dailyLimit));
+  const runLimit = Math.max(1, Math.min(20, Number(options.runLimit) || dependencies.config.emailExport.runLimit));
+  const markedBefore = await markExistingUnsentBacklog(dependencies, { now });
+  let loaded = await loadRecords(dependencies);
+  const today = localDateKey(now, dependencies.config.emailExport.timezone);
+  const uploadedToday = loaded.threadRecords.filter((record) => {
+    if (!["queued", "sent", "delivered", "replied"].includes(lower(record.fields?.["Reply Status"]))) return false;
+    const queuedAt = Date.parse(text(record.fields?.["Queued At"]));
+    return Number.isFinite(queuedAt) && localDateKey(new Date(queuedAt), dependencies.config.emailExport.timezone) === today;
+  }).length;
+  const remaining = Math.max(0, dailyLimit - uploadedToday);
+  if (!remaining) {
+    return { success: true, dailyLimit, uploadedToday, remaining: 0, marked: markedBefore, verification: null, drafts: null, upload: null };
+  }
+  const verification = await verifyExistingBacklog(dependencies, {
+    ...loaded,
+    // Keep the half-hourly function comfortably inside its execution window.
+    // Six daily runs still provide enough verification headroom for 50 uploads.
+    limit: Math.min(15, remaining),
+    concurrency: options.verificationConcurrency,
+    now
+  });
+  loaded = await loadRecords(dependencies);
+  const drafts = await prepareExistingBacklogDrafts(dependencies, {
+    ...loaded,
+    limit: Math.min(runLimit, remaining),
+    concurrency: options.draftConcurrency,
+    now
+  });
+  loaded = await loadRecords(dependencies);
+  const upload = await uploadPreparedBacklogDrafts(dependencies, {
+    ...loaded,
+    limit: Math.min(runLimit, remaining),
+    concurrency: options.uploadConcurrency,
+    now
+  });
+  const markedAfter = await markExistingUnsentBacklog(dependencies, { now });
+  return {
+    success: true,
+    dailyLimit,
+    uploadedToday,
+    remainingBeforeRun: remaining,
+    verification,
+    drafts,
+    upload,
+    marked: markedAfter
+  };
 }
 
 export const backlogDraftVersion = DRAFT_VERSION;

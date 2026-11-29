@@ -96,7 +96,17 @@ export const config = Object.freeze({
     testRecipient: "levy.dave.1@gmail.com",
     defaultFlow: "v2",
     groqModel: "openai/gpt-oss-120b",
-    claudeModel: "claude-sonnet-4-6"
+    claudeModel: "claude-sonnet-4-6",
+    dailyLimit: 50,
+    runLimit: 10
+  },
+  system: {
+    settingsTableId: "sys_sitesnap_settings",
+    settingsTableName: "SiteSnap Settings"
+  },
+  instantlyReplies: {
+    webhookPath: "/api/instantly-replies",
+    settingKey: "instantly_reply_mailboxes"
   },
   firstSketch: {
     briefModel: "claude-haiku-5-5",
@@ -116,8 +126,9 @@ export const config = Object.freeze({
     }
   },
   outscraper: {
-    // Operational pause requested on 2026-09-23. Keep email export of existing
-    // leads active, but do not start or import any new Outscraper work.
+    // The integration is intentionally retained for a possible future reconnect,
+    // but every active entry point is disabled.
+    enabled: false,
     paused: true,
     endpoint: "https://api.outscraper.cloud/google-maps-search",
     limit: 1,

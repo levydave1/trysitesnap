@@ -29,15 +29,11 @@ test("00 creates the raw business and generation job before notifying", async ()
     business_name: "Migration Test Bakery",
     address: "New York, NY",
     email: "lead@example.com",
+    category: "Bakery",
+    phone: "+1 555 0100",
     submitted_at: "2026-07-14T10:00:00Z"
   }, {
     config,
-    outscraper: {
-      async searchPlace(input) {
-        calls.push(["outscraper", input]);
-        return { category: "Bakery", reviews_per_score: { 5: 10 }, subtypes: ["Cafe"], phone: "+1 555 0100", photos_count: 314713 };
-      }
-    },
     airtable: {
       async createRecord(tableId, fields) {
         calls.push(["airtable", tableId, fields]);
@@ -47,14 +43,14 @@ test("00 creates the raw business and generation job before notifying", async ()
     telegram: { async send(message) { calls.push(["telegram", message]); } }
   });
   assert.equal(result.success, true);
-  assert.equal(calls[0][0], "outscraper");
-  assert.equal(calls[1][1], config.airtable.rawOutscraperTableId);
-  assert.equal(calls[1][2][config.airtable.rawOutscraperFields.reviewsPerScore], '{"5":10}');
-  assert.equal(calls[1][2][config.airtable.rawOutscraperFields.photosCount], "314713");
-  assert.equal(calls[2][1], config.airtable.tableId);
-  assert.equal(calls[2][2][config.airtable.fields.businessId], "recRawMigrationTest");
-  assert.match(calls[3][1], /Migration Test Bakery/);
-  assert.match(calls[3][1], /Bakery/);
+  assert.equal(calls[0][1], config.airtable.rawOutscraperTableId);
+  assert.equal(calls[0][2][config.airtable.rawOutscraperFields.category], "Bakery");
+  assert.equal(calls[0][2][config.airtable.rawOutscraperFields.phone], "+1 555 0100");
+  assert.equal(calls[1][1], config.airtable.tableId);
+  assert.equal(calls[1][2][config.airtable.fields.businessId], "recRawMigrationTest");
+  assert.equal(calls[1][2]["Delivery Channel"], "direct_email");
+  assert.match(calls[2][1], /Migration Test Bakery/);
+  assert.match(calls[2][1], /Bakery/);
 });
 
 test("00 Outscraper client uses a synchronous one-result search", async () => {

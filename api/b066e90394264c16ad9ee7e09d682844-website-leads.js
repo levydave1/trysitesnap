@@ -18,7 +18,7 @@ export default async function handler(request, response) {
   try {
     const result = await processWebsiteLead(
       request.body,
-      createRuntimeDependencies({ airtable: true, outscraper: true, notifications: true })
+      createRuntimeDependencies({ airtable: true, notifications: true })
     );
     return response.status(201).json(result);
   } catch (error) {

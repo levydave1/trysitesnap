@@ -46,6 +46,11 @@ export function createRuntimeDependencies(needs = {}) {
     });
   }
   if (needs.outscraper) {
+    if (!config.outscraper.enabled) {
+      const error = new Error("Outscraper is disabled");
+      error.code = "OUTSCRAPER_DISABLED";
+      throw error;
+    }
     dependencies.outscraper = createOutscraperClient({
       apiKey: process.env.OUTSCRAPER_API_KEY,
       endpoint: config.outscraper.endpoint,
@@ -72,6 +77,12 @@ export function createRuntimeDependencies(needs = {}) {
       timeoutMs: 45000,
       minIntervalMs: config.emailExport.groqMinIntervalMs
     });
+    dependencies.instantly = createInstantlyClient({
+      apiKey: process.env.INSTANTLY_API_KEY,
+      timeoutMs: 30000
+    });
+  }
+  if (needs.instantly && !dependencies.instantly) {
     dependencies.instantly = createInstantlyClient({
       apiKey: process.env.INSTANTLY_API_KEY,
       timeoutMs: 30000

@@ -230,6 +230,58 @@ export function createPostgresDataClient({
     return updateRecordInTable(defaultTableId, id, fields);
   }
 
+  async function updateRecordsInTable(tableId, updates) {
+    if (!Array.isArray(updates) || !updates.length) return [];
+    if (updates.length > 1000) throw new Error("Data-store bulk update is limited to 1000 records");
+    const values = [tableId];
+    const placeholders = updates.map((update, index) => {
+      const offset = 2 + index * 2;
+      values.push(
+        String(update.id || "").trim(),
+        JSON.stringify(canonicalFields(fieldNamesByTable, tableId, update.fields || {}))
+      );
+      return `($${offset},$${offset + 1}::jsonb)`;
+    });
+    const rows = resultRows(await query(
+      `UPDATE sitesnap_records AS records
+       SET fields=records.fields || updates.fields, updated_at=NOW(), source_hash=NULL
+       FROM (VALUES ${placeholders.join(",")}) AS updates(id,fields)
+       WHERE records.table_id=$1 AND records.id=updates.id
+       RETURNING records.id, records.fields, records.created_at`,
+      values
+    ));
+    return rows.map(rowRecord);
+  }
+
+  async function ensureSystemTable(tableId, name) {
+    await query(
+      `INSERT INTO sitesnap_tables(id,name,record_count,field_count,updated_at)
+       VALUES($1,$2,0,0,NOW())
+       ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name, updated_at=NOW()`,
+      [tableId, name]
+    );
+    return { id: tableId, name };
+  }
+
+  async function getSetting(tableId, key) {
+    const rows = resultRows(await query(
+      `SELECT id, fields, created_at
+       FROM sitesnap_records
+       WHERE table_id=$1 AND fields->>'Setting Key'=$2
+       ORDER BY created_at ASC, id ASC
+       LIMIT 1`,
+      [tableId, key]
+    ));
+    return rows.length ? rowRecord(rows[0]) : null;
+  }
+
+  async function setSetting(tableId, key, fields) {
+    const existing = await getSetting(tableId, key);
+    const payload = { "Setting Key": key, ...fields };
+    if (existing) return updateRecordInTable(tableId, existing.id, payload);
+    return (await createRecords(tableId, [payload]))[0];
+  }
+
   async function deleteRecordsFromTable(tableId, recordIds) {
     const ids = [...new Set((recordIds || []).map((id) => String(id || "").trim()).filter(Boolean))];
     if (!ids.length) return [];
@@ -369,6 +421,10 @@ export function createPostgresDataClient({
     browseRecords,
     updateRecord,
     updateRecordInTable,
+    updateRecordsInTable,
+    ensureSystemTable,
+    getSetting,
+    setSetting,
     deleteRecordsFromTable,
     ensureLeadSchema,
     async createRecord(tableId, fields) {

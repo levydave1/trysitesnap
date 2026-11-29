@@ -100,15 +100,16 @@ export function validateModernEmail(output, lead) {
   const contactName = safeContactFirstName(lead?.firstName);
   const expectedGreeting = contactName ? `Hi ${contactName},` : "Hi,";
   const reference = businessReference(lead?.businessName);
-  const banned = /\b(?:no cost|no obligation|free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount|grant|government program|public program|charity|community initiative|complimentary)\b/i;
+  const banned = /\b(?:free|vibe|before you decide|feels? right|if it is useful|if it’s useful|i'd love to|i’ve been thinking about|i've been thinking about|using public information|i came across|i noticed|crystal clear|live sketch|contact info|makes? it easy to find|makes? finding|appointment slot|exceptional|trusted|best|top[- ]rated|leading|premier|award[- ]winning|cash rewards?|coupon|discount|grant|government program|public program|charity|community initiative|complimentary)\b/i;
   const allowedQuestions = new Set([
-    "want me to send it over?",
-    "would you like me to send it?",
-    "open to seeing it?",
-    "should i send it over?"
+    "want me to put it together?",
+    "would you like me to make it?",
+    "open to a homepage sketch?",
+    "should i prepare it?"
   ]);
   const completedSketch = /\b(?:i(?:'ve|’ve| have)?\s+(?:already\s+)?(?:went ahead and\s+)?(?:put together|made|created|sketched|drafted)|have\s+(?:already\s+)?(?:put together|made|created|sketched|drafted)|i\s+took the liberty of\s+(?:putting together|making|creating|sketching|drafting))\s+(?:a\s+)?(?:new\s+)?(?:homepage|website|site)\s+(?:sketch|draft|concept|mockup)\b/i;
-  const futureSketch = /\bi\s+(?:can|could|would|want to|'d like to|’d like to)\s+(?:sketch|create|make|draft|put together)\b/i;
+  const futureSketch = /\bi\s+(?:can|could|would|want to|'d like to|’d like to)\s+(?:prepare|sketch|create|make|draft|put together)\b/i;
+  const noCostNoObligation = /\bat no cost\b/i.test(body) && /\bno obligation\b/i.test(body);
   const commercialContext = /\bi\s+(?:build|design|create)\s+[^.!?\n]{0,45}\b(?:websites|sites)\s+for\s+(?:local|small)\s+(?:businesses|contractors|service businesses|professional firms)\b/i;
 
   if (wordCount(subject) < 2 || wordCount(subject) > 5) reasons.push("subject length");
@@ -120,8 +121,9 @@ export function validateModernEmail(output, lead) {
   if (reference && body.toLowerCase().split(reference.toLowerCase()).length > 2) reasons.push("repeated business reference");
   if (paragraphs[0] && !/[.!]$/.test(paragraphs[0])) reasons.push("first sentence");
   if (paragraphs[1] && !allowedQuestions.has(paragraphs[1].toLowerCase())) reasons.push("permission question");
-  if (!completedSketch.test(body)) reasons.push("completed sketch claim");
-  if (futureSketch.test(body)) reasons.push("future sketch offer");
+  if (completedSketch.test(body)) reasons.push("false completed sketch claim");
+  if (!futureSketch.test(body)) reasons.push("future sketch offer");
+  if (!noCostNoObligation) reasons.push("no-cost wording");
   if (!commercialContext.test(body)) reasons.push("commercial context");
   if ((body.match(/\?/g) || []).length !== 1) reasons.push("question count");
   if (banned.test(body)) reasons.push("banned phrasing");
@@ -191,7 +193,7 @@ async function mapConcurrent(items, concurrency, mapper) {
   return results;
 }
 
-async function ensureInstantlyLead(instantly, payload, email, campaign) {
+export async function ensureInstantlyLead(instantly, payload, email, campaign) {
   try {
     const created = await instantly.createLead(payload);
     if (created?.id) return created;
@@ -266,7 +268,7 @@ export async function processEmailExportBatch(dependencies, options = {}) {
     if (!isValidLeadEmail(email)) continue;
     if (!emailExportEligibility(record, {
       now: options.now,
-      requireExternalVerification: options.requireExternalVerification === true
+      requireExternalVerification: true
     }).eligible) {
       skippedUnverified += 1;
       continue;

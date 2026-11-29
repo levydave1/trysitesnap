@@ -14,6 +14,15 @@ test("dashboard exposes a no-email first-sketch test backed by Claude", () => {
   assert.match(dashboardHtml, /error\.data\?\.details/);
 });
 
+test("dashboard can mark the unsent backlog and connect multiple reply mailboxes", () => {
+  assert.match(dashboardHtml, /id="markBacklog"/);
+  assert.match(dashboardHtml, /action:'backlog_mark'/);
+  assert.match(dashboardHtml, /id="replyMailboxList"/);
+  assert.match(dashboardHtml, /action=reply_mailboxes/);
+  assert.match(dashboardHtml, /action:'save_reply_mailboxes'/);
+  assert.match(dashboardHtml, /reply-mailbox:checked/);
+});
+
 test("dashboard inline JavaScript remains syntactically valid", () => {
   const scripts = [...dashboardHtml.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);

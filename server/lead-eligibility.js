@@ -26,7 +26,7 @@ export function emailExportEligibility(record, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const maxAgeDays = Math.max(1, Number(options.maxAgeDays) || 30);
 
-  if (options.requireExternalVerification === true) {
+  if (options.requireExternalVerification !== false) {
     if (!VERIFIED_STATUSES.has(status)) {
       return { eligible: false, reason: "EMAIL_NOT_VERIFIED" };
     }
@@ -45,9 +45,7 @@ export function emailExportEligibility(record, options = {}) {
     if (!verificationAgeIsSafe(fields["Email Validation Checked At"], now, maxAgeDays)) {
       return { eligible: false, reason: "VERIFICATION_EXPIRED" };
     }
-    if (source !== "overture") {
-      return { eligible: true, reason: "CURRENT_EXTERNAL_VERIFICATION" };
-    }
+    return { eligible: true, reason: "CURRENT_EXTERNAL_VERIFICATION" };
   }
 
   // Existing Outscraper rows were admitted only after Outscraper's own

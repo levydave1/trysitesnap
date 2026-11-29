@@ -2,7 +2,7 @@ import { repairFirstSketchTest, resendFirstSketchTestEmail, runFirstSketch, runF
 import { createRuntimeDependencies } from "../server/runtime.js";
 
 function authorized(request) {
-  const secret = process.env.LOCAL_TELEGRAM_RELAY_SECRET;
+  const secret = request.method === "GET" ? process.env.CRON_SECRET : process.env.LOCAL_TELEGRAM_RELAY_SECRET;
   return Boolean(secret) && request.headers?.authorization === `Bearer ${secret}`;
 }
 
@@ -17,11 +17,11 @@ export default async function firstSketchHandler(request, response) {
     response.setHeader("Vary", "Origin");
   }
   if (request.method === "OPTIONS") return response.status(204).end();
-  if (request.method !== "POST") {
-    response.setHeader("Allow", "POST");
+  if (!["GET", "POST"].includes(request.method)) {
+    response.setHeader("Allow", "GET, POST");
     return response.status(405).json({ success: false, code: "METHOD_NOT_ALLOWED" });
   }
-  if (request.body?.event === "test_open") {
+  if (request.method === "POST" && request.body?.event === "test_open") {
     const recordId = String(request.body?.record_id || "").trim();
     const businessName = String(request.body?.business_name || "").trim().slice(0, 200);
     const expiresAt = Number(request.body?.expires);
@@ -66,7 +66,8 @@ export default async function firstSketchHandler(request, response) {
       airtable: true,
       firstSketch: true,
       vercelDelivery: true,
-      notifications: true
+      notifications: true,
+      instantly: request.method === "GET"
     });
     const result = testMode && request.body?.repair_url
       ? await repairFirstSketchTest(dependencies, {
@@ -79,7 +80,7 @@ export default async function firstSketchHandler(request, response) {
           businessName: request.body?.business_name,
           draftUrl: request.body?.draft_url
         })
-      : request.body?.record_id
+      : request.method === "POST" && request.body?.record_id
         ? await runFirstSketch(request.body.record_id, dependencies, {
             testMode,
             redirectEmail: !testMode && process.env.SCENARIO_04_EMAIL_MODE !== "customer",

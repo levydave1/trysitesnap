@@ -6,7 +6,7 @@ import {
   pendingVerificationBatch
 } from "./overture-leads.js";
 import { verifyPendingEmails } from "./millionverifier.js";
-import { normalizeEmailFlow, processEmailExportBatch } from "./email-export.js";
+import { runDailyColdOutreachBatch } from "./backlog-preparation.js";
 
 function text(value) {
   return String(value ?? "").trim();
@@ -87,12 +87,12 @@ export async function overtureHandler(request, response) {
   try {
     const action = text(request.body?.action || request.query?.action || "ingest").toLowerCase();
     const verificationDryRun = request.body?.dry_run === true;
-    const emailFlow = normalizeEmailFlow(request.body?.flow || process.env.EMAIL_EXPORT_FLOW);
+    const stagedExport = action === "instantly_export_batch";
     const dependencies = createRuntimeDependencies({
       airtable: true,
-      millionVerifier: action === "millionverifier" && !verificationDryRun,
-      emailExport: ["instantly_export", "instantly_export_batch"].includes(action),
-      emailFlow
+      millionVerifier: (action === "millionverifier" && !verificationDryRun) || stagedExport,
+      emailDraft: stagedExport,
+      instantly: stagedExport
     });
     const data = dependencies.airtable;
 
@@ -142,27 +142,7 @@ export async function overtureHandler(request, response) {
     }
 
     if (action === "instantly_export") {
-      const recordId = text(request.body?.record_id || request.body?.recordId);
-      if (!recordId || request.body?.confirm !== "EXPORT_ONE_VERIFIED_LEAD") {
-        return response.status(400).json({ success: false, code: "SINGLE_EXPORT_CONFIRMATION_REQUIRED" });
-      }
-      const result = await processEmailExportBatch(dependencies, {
-        recordId,
-        maxRecords: 1,
-        concurrency: 1,
-        requireExternalVerification: true,
-        flow: emailFlow,
-        notify: false
-      });
-      console.log(JSON.stringify({
-        event: "single_instantly_export_completed",
-        recordId,
-        exported: result.exported,
-        skipped: result.skipped,
-        skippedUnverified: result.skippedUnverified,
-        failed: result.failed
-      }));
-      return response.status(result.failed ? 207 : 200).json(result);
+      return response.status(409).json({ success: false, code: "STAGED_PIPELINE_REQUIRED" });
     }
 
     if (action === "instantly_export_batch") {
@@ -170,25 +150,27 @@ export async function overtureHandler(request, response) {
         return response.status(400).json({ success: false, code: "BATCH_EXPORT_CONFIRMATION_REQUIRED" });
       }
       const limit = positiveInteger(request.body?.limit, 5, dependencies.config.emailExport.maxRecords);
-      const result = await processEmailExportBatch(dependencies, {
-        maxRecords: limit,
-        concurrency: 1,
-        requireExternalVerification: true,
-        flow: emailFlow,
-        notify: false
+      const result = await runDailyColdOutreachBatch({
+        config: dependencies.config,
+        data,
+        millionVerifier: dependencies.millionVerifier,
+        claude: dependencies.claude,
+        groq: dependencies.groq,
+        emailQualityGate: dependencies.emailQualityGate,
+        instantly: dependencies.instantly
+      }, {
+        dailyLimit: limit,
+        runLimit: Math.min(limit, dependencies.config.emailExport.runLimit)
       });
       console.log(JSON.stringify({
-        event: "instantly_batch_export_completed",
+        event: "staged_instantly_batch_completed",
         limit,
-        candidates: result.candidates,
-        exported: result.exported,
-        skipped: result.skipped,
-        skippedUnverified: result.skippedUnverified,
-        failed: result.failed,
-        deferred: result.deferred,
-        stoppedBy: result.stoppedBy
+        verified: result.verification?.approved || 0,
+        drafted: result.drafts?.drafted || 0,
+        uploaded: result.upload?.uploaded || 0,
+        failed: result.upload?.failed || 0
       }));
-      return response.status(result.failed ? 207 : 200).json(result);
+      return response.status(result.upload?.failed ? 207 : 200).json(result);
     }
 
     if (action === "migrate_schema") {

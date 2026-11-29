@@ -140,19 +140,19 @@ export async function processWebsiteLead(body, dependencies) {
     }
   }
 
-  const { airtable, outscraper, telegram, config } = dependencies;
-  const place = await outscraper.searchPlace({
-    query: `${businessName} ${address}`,
-    limit: config.outscraper.limit,
-    language: config.outscraper.language,
-    region: config.outscraper.region
-  });
-  if (!place) {
-    const error = new Error("No matching business found");
-    error.status = 422;
-    error.code = "BUSINESS_NOT_FOUND";
-    throw error;
-  }
+  const { airtable, telegram, config } = dependencies;
+  const place = {
+    category: text(body?.category),
+    type: text(body?.category),
+    phone: text(body?.phone),
+    website: text(body?.website),
+    city: text(body?.city),
+    state: text(body?.state),
+    state_code: text(body?.state_code),
+    postal_code: text(body?.postal_code),
+    country: text(body?.country, "United States"),
+    country_code: text(body?.country_code, "US")
+  };
 
   const lead = { businessName, address, email };
   const rawRecord = await airtable.createRecord(
@@ -163,7 +163,9 @@ export async function processWebsiteLead(body, dependencies) {
   const generationRecord = await airtable.createRecord(config.airtable.tableId, {
     [config.airtable.fields.customerEmail]: email,
     [config.airtable.fields.jobBusinessName]: businessName,
-    [config.airtable.fields.businessId]: rawRecord.id
+    [config.airtable.fields.businessId]: rawRecord.id,
+    [config.airtable.fields.status]: "NEW - Direct Website Lead",
+    "Delivery Channel": "direct_email"
   });
 
   const category = text(place.category || place.type || place.subtypes, "Unknown category");

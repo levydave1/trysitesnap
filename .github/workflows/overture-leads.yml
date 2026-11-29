@@ -8,7 +8,7 @@ on:
       limit:
         description: Maximum Overture rows to inspect
         required: true
-        default: "1000"
+        default: "150"
       release:
         description: Overture release
         required: true
@@ -41,7 +41,7 @@ on:
         required: true
         default: "100"
       instantly_record_id:
-        description: Optional Neon record ID, or batch:50 for a controlled Instantly batch
+        description: Optional batch:1..50 to run staged verify -> draft -> Instantly upload
         required: false
         default: ""
 
@@ -90,7 +90,8 @@ jobs:
           OVERTURE_INGEST_URL: https://trysitesnap.com/api/overture-leads
           OVERTURE_INGEST_SECRET: ${{ steps.oidc.outputs.token }}
           OVERTURE_RELEASE: ${{ inputs.release || '2026-11-18.0' }}
-          OVERTURE_LIMIT: ${{ inputs.limit || '1000' }}
+          OVERTURE_LIMIT: ${{ inputs.limit || '150' }}
+          OVERTURE_ACCEPTED_TARGET: "100"
           OVERTURE_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           OVERTURE_STATES: ${{ inputs.states || '' }}
           OVERTURE_CATEGORY_GROUPS: ${{ inputs.category_groups || '' }}
@@ -102,6 +103,7 @@ jobs:
           python ops/overture-discovery.py \
             --release "$OVERTURE_RELEASE" \
             --limit "$OVERTURE_LIMIT" \
+            --accepted-target "$OVERTURE_ACCEPTED_TARGET" \
             --states "$OVERTURE_STATES" \
             --category-groups "$OVERTURE_CATEGORY_GROUPS" \
             $dry_run_flag
@@ -178,7 +180,7 @@ jobs:
             fi
             remaining=$((remaining - batch_size))
           done
-      - name: Export one verified lead to Instantly
+      - name: Run a controlled staged Instantly batch
         if: ${{ inputs.instantly_record_id != '' }}
         env:
           RECORD_ID: ${{ inputs.instantly_record_id }}
@@ -189,12 +191,12 @@ jobs:
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
             | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$token"
-          if [[ "$RECORD_ID" =~ ^batch:([1-9]|[1-4][0-9]|50)$ ]]; then
-            export BATCH_LIMIT="${BASH_REMATCH[1]}"
-            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":int(os.environ["BATCH_LIMIT"]),"flow":"v2"}))')"
-          else
-            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export","confirm":"EXPORT_ONE_VERIFIED_LEAD","record_id":os.environ["RECORD_ID"],"flow":"v2"}))')"
+          if ! [[ "$RECORD_ID" =~ ^batch:([1-9]|[1-4][0-9]|50)$ ]]; then
+            echo "instantly_record_id must use batch:1 through batch:50; single-record uploads are disabled because every lead must pass verification and copy preparation first" >&2
+            exit 1
           fi
+          export BATCH_LIMIT="${BASH_REMATCH[1]}"
+          payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":int(os.environ["BATCH_LIMIT"]),"flow":"v2"}))')"
           curl --fail-with-body --silent --show-error \
             -H "Authorization: Bearer $token" \
             -H "Content-Type: application/json" \

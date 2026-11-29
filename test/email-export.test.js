@@ -12,6 +12,16 @@ import { sendEmailPreviewTests } from "../server/email-preview-test.js";
 import { modernClaudePrompt, safeBusinessName, safeContactFirstName, safeServiceDetail } from "../server/email-prompts.js";
 import { config } from "../server/config.js";
 
+const verifiedOutscraper = {
+  "Source System": "outscraper",
+  "Email Validation Status": "GOOD",
+  "Email Validation Provider": "millionverifier",
+  "Email Validation Checked At": "2026-11-28T10:00:00.000Z",
+  "Email Catch All": "no",
+  "Email Disposable": "no",
+  "Email Risky": "no"
+};
+
 test("02 direct AI clients request the configured models and parse JSON", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {
@@ -43,6 +53,29 @@ test("02 Instantly client uses API v2 with bearer authentication", async () => {
   assert.equal(calls[1].url, "https://api.instantly.ai/api/v2/leads/list");
   assert.equal(calls[0].options.headers.Authorization, "Bearer instantly-secret");
   assert.equal(JSON.parse(calls[0].options.body).verify_leads_on_import, false);
+});
+
+test("Instantly client supports reply mailboxes, webhooks and threaded replies", async () => {
+  const calls = [];
+  const client = createInstantlyClient({
+    apiKey: "instantly-secret",
+    timeoutMs: 1000,
+    async fetchImpl(url, options) {
+      calls.push({ url: String(url), options, body: options.body ? JSON.parse(options.body) : null });
+      return new Response(JSON.stringify({ items: [], id: "created-1" }), { status: 200 });
+    }
+  });
+  await client.listAccounts();
+  await client.listWebhooks({ event_type: "reply_received" });
+  await client.createWebhook({ target_hook_url: "https://example.com/hook", event_type: "reply_received" });
+  await client.listEmails({ lead: "owner@example.com", email_type: "received" });
+  await client.replyToEmail({ reply_to_uuid: "email-1", eaccount: "office@example.com", subject: "Sketch", body: { text: "Ready", html: "<p>Ready</p>" } });
+  assert.match(calls[0].url, /\/api\/v2\/accounts\?limit=100$/);
+  assert.match(calls[1].url, /event_type=reply_received/);
+  assert.equal(calls[2].body.event_type, "reply_received");
+  assert.match(calls[3].url, /email_type=received/);
+  assert.equal(calls[4].url, "https://api.instantly.ai/api/v2/emails/reply");
+  assert.equal(calls[4].body.reply_to_uuid, "email-1");
 });
 
 test("02 Groq client requests JSON and validates subject and body", async () => {
@@ -167,7 +200,7 @@ test("02 fails closed when both writing providers are out of credit", async () =
   });
 });
 
-test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
+test("02 v2 prompt stays grounded and promises a sketch only after a reply", () => {
   const prompt = modernClaudePrompt({
     firstName: "Monica",
     businessName: "Cashdan & Kane",
@@ -177,10 +210,10 @@ test("02 v2 prompt stays grounded and excludes first-email pricing", () => {
     website: "https://example.com"
   });
   assert.match(prompt.user, /Family and employment law services/);
-  assert.match(prompt.system, /already put together or created a new homepage sketch/i);
-  assert.match(prompt.system, /completed sketch is the reason to reply/i);
+  assert.match(prompt.system, /prepare a tailored homepage sketch after they reply/i);
+  assert.match(prompt.system, /Never claim that a sketch.*already exists/i);
   assert.match(prompt.system, /Never turn it into an invented vibe/i);
-  assert.match(prompt.system, /Do not use "free"/i);
+  assert.match(prompt.system, /at no cost and carries no obligation/i);
   assert.match(prompt.system, /Never imply that the sketch or finished website is a grant/i);
   assert.match(prompt.system, /No hype.*pricing/i);
   assert.match(prompt.system, /30 to 52 words/);
@@ -228,12 +261,12 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   };
   assert.deepEqual(validateModernEmail(rejected, lead), {
     valid: false,
-    reasons: ["body length", "greeting", "permission question", "completed sketch claim", "future sketch offer", "commercial context", "long dash"]
+    reasons: ["body length", "greeting", "permission question", "no-cost wording", "commercial context", "long dash"]
   });
   const prompts = [];
   const accepted = {
     subject: "IV Nails website",
-    body: "Hi Cleo, I build fast, modern websites for local businesses, and I put together a homepage sketch for IV Nails centered on nail services and education, with a clear path for visitors to inquire.\n\nWould you like me to send it?"
+    body: "Hi Cleo, I build fast, modern websites for local businesses. If you're interested, I can prepare a homepage sketch for IV Nails focused on nail services, at no cost and with no obligation.\n\nWould you like me to make it?"
   };
   const result = await generateEmailForLead({
     emailQualityGate: true,
@@ -287,6 +320,7 @@ test("02 exports only undocumented raw leads and records the Instantly result", 
         return [
           { id: "recAlreadyExported", createdTime: "2026-07-01T10:00:00Z", fields: { Email: "old@example.com" } },
           { id: "recNewExportLead", createdTime: "2026-07-02T10:00:00Z", fields: {
+            ...verifiedOutscraper,
             "First Name": "Sam",
             "Last Name": "Owner",
             "Full Name": "Sam Owner",
@@ -383,7 +417,7 @@ test("02 ignores malformed source emails before applying the batch limit", async
         if (tableId === config.airtable.emailThreadsTableId) return [];
         return [
           { id: "recMalformed", createdTime: "2026-01-01T00:00:00Z", fields: { Email: "owner@example.com?subject=contact" } },
-          { id: "recValid", createdTime: "2026-01-02T00:00:00Z", fields: { Email: "owner+test@example.com", "Business Name": "Valid Lead" } }
+          { id: "recValid", createdTime: "2026-01-02T00:00:00Z", fields: { ...verifiedOutscraper, Email: "owner+test@example.com", "Business Name": "Valid Lead" } }
         ];
       },
       async createRecord() { return { id: "recThread" }; }
@@ -418,8 +452,8 @@ test("02 skips an email already documented as sent and continues to the next lea
           } }];
         }
         return [
-          { id: "recDuplicateBusiness", createdTime: "2026-01-01T00:00:00Z", fields: { Email: "duplicate@example.com" } },
-          { id: "recFreshBusiness", createdTime: "2026-01-02T00:00:00Z", fields: { Email: "fresh@example.com" } }
+          { id: "recDuplicateBusiness", createdTime: "2026-01-01T00:00:00Z", fields: { ...verifiedOutscraper, Email: "duplicate@example.com" } },
+          { id: "recFreshBusiness", createdTime: "2026-01-02T00:00:00Z", fields: { ...verifiedOutscraper, Email: "fresh@example.com" } }
         ];
       },
       async createRecord() { return { id: "recThread" }; }
@@ -446,7 +480,7 @@ test("02 reports the exact failed stage and upstream status without losing the c
     airtable: {
       async listRecords(tableId) {
         if (tableId === config.airtable.emailThreadsTableId) return [];
-        return [{ id: "recWriteDenied", fields: { Email: "lead@example.com", "Business Name": "Diagnostic Lead" } }];
+        return [{ id: "recWriteDenied", fields: { ...verifiedOutscraper, Email: "lead@example.com", "Business Name": "Diagnostic Lead" } }];
       },
       async createRecord() {
         const error = new Error("Airtable write denied");
@@ -475,7 +509,7 @@ test("02 stops the batch after Instantly reports a full account", async () => {
   const records = ["One", "Two", "Three"].map((name, index) => ({
     id: `recCircuitInstant${index}`,
     createdTime: `2026-01-0${index + 1}T00:00:00Z`,
-    fields: { Email: `${name.toLowerCase()}@example.com`, "Business Name": name }
+    fields: { ...verifiedOutscraper, Email: `${name.toLowerCase()}@example.com`, "Business Name": name }
   }));
   const result = await processEmailExportBatch({
     config: { ...config, emailExport: { ...config.emailExport, concurrency: 1, maxRecords: 20 } },
@@ -508,7 +542,7 @@ test("02 stops the batch after Groq exhausts its rate-limit retries", async () =
   const records = ["One", "Two", "Three"].map((name, index) => ({
     id: `recCircuitGroq${index}`,
     createdTime: `2026-02-0${index + 1}T00:00:00Z`,
-    fields: { Email: `${name.toLowerCase()}@example.net`, "Business Name": name }
+    fields: { ...verifiedOutscraper, Email: `${name.toLowerCase()}@example.net`, "Business Name": name }
   }));
   const result = await processEmailExportBatch({
     config: { ...config, emailExport: { ...config.emailExport, concurrency: 1, maxRecords: 20 } },

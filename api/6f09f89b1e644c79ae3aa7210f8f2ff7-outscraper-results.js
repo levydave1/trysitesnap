@@ -12,6 +12,9 @@ export default async function handler(request, response) {
     response.setHeader("Allow", "POST");
     return response.status(405).json({ received: false, code: "METHOD_NOT_ALLOWED" });
   }
+  if (!appConfig.outscraper.enabled) {
+    return response.status(410).json({ received: false, code: "OUTSCRAPER_DISABLED", reconnectable: true });
+  }
   try {
     const rawBody = await readRawBody(request, appConfig.bodyBytes);
     const event = verifyOutscraperWebhook(

@@ -1,9 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   auditExistingBacklog,
+  markExistingUnsentBacklog,
   prepareExistingBacklogDrafts,
   verifyExistingBacklog
 } from "./backlog-preparation.js";
+import { configureReplyMailboxes, listReplyMailboxState } from "./instantly-mailboxes.js";
 import { createRuntimeDependencies } from "./runtime.js";
 import { runFirstSketch } from "./first-sketch.js";
 import { planSafeUnsentLeadDedupe } from "./lead-dedupe.js";
@@ -225,8 +227,8 @@ export async function buildDashboardOverview(data, config) {
     systems: [
       { name: "Neon", status: "active", detail: "מסד הנתונים הראשי" },
       { name: "Airtable", status: "disconnected", detail: "המידע ההיסטורי נמצא ב‑Neon" },
-      { name: "Make", status: "partial", detail: "תרחישים שהועברו כבויים; 04 נשמר כגיבוי פעיל" },
-      { name: "Outscraper", status: "paused", detail: "איסוף חדש מושהה" },
+      { name: "Make", status: "partial", detail: "התרחישים שהועברו כבויים; הקוד המקומי הוא המסלול הראשי" },
+      { name: "Outscraper", status: "disconnected", detail: "כל נקודות החיבור כבויות; הקוד נשמר לחיבור עתידי" },
       { name: "Overture", status: "active", detail: "איסוף יומי, סינון, איתור מייל ציבורי ותיעוד המקור" },
       { name: "Instantly", status: "active", detail: "אימות בתשלום כבוי בייבוא" }
     ],
@@ -314,6 +316,36 @@ export async function leadDashboardHandler(request, response) {
       const result = await auditExistingBacklog({ config: dependencies.config, data });
       return response.status(200).json(result);
     }
+    if (request.method === "POST" && action === "backlog_mark") {
+      if (request.body?.confirm !== "MARK_UNSENT_BACKLOG") {
+        return response.status(400).json({ success: false, code: "BACKLOG_MARK_CONFIRMATION_REQUIRED" });
+      }
+      const result = await markExistingUnsentBacklog({ config: dependencies.config, data });
+      console.log(JSON.stringify({ event: "existing_backlog_marked", ...result }));
+      return response.status(200).json(result);
+    }
+    if (request.method === "GET" && action === "reply_mailboxes") {
+      const runtime = createRuntimeDependencies({ airtable: true, instantly: true });
+      const result = await listReplyMailboxState({
+        config: runtime.config,
+        data: runtime.airtable,
+        instantly: runtime.instantly
+      });
+      return response.status(200).json({ success: true, ...result });
+    }
+    if (request.method === "POST" && action === "save_reply_mailboxes") {
+      if (request.body?.confirm !== "SAVE_REPLY_MAILBOXES") {
+        return response.status(400).json({ success: false, code: "MAILBOX_CONFIRMATION_REQUIRED" });
+      }
+      const runtime = createRuntimeDependencies({ airtable: true, instantly: true });
+      const result = await configureReplyMailboxes({
+        config: runtime.config,
+        data: runtime.airtable,
+        instantly: runtime.instantly
+      }, request.body?.mailboxes);
+      console.log(JSON.stringify({ event: "instantly_reply_mailboxes_saved", enabled: result.enabled, webhookId: result.webhook?.id || null }));
+      return response.status(200).json(result);
+    }
     if (request.method === "POST" && action === "backlog_verify") {
       if (request.body?.confirm !== "VERIFY_EXISTING_BACKLOG") {
         return response.status(400).json({ success: false, code: "BACKLOG_VERIFICATION_CONFIRMATION_REQUIRED" });
@@ -342,7 +374,8 @@ export async function leadDashboardHandler(request, response) {
         config: runtime.config,
         data: runtime.airtable,
         claude: runtime.claude,
-        groq: runtime.groq
+        groq: runtime.groq,
+        emailQualityGate: runtime.emailQualityGate
       }, {
         limit: request.body?.limit,
         concurrency: request.body?.concurrency,

@@ -669,12 +669,13 @@ function stripInjectedSiteSnapControls(rawHtml) {
   );
 }
 
-function sketchEmail({ businessName, url, recordId, testMode, corrected = false }) {
+export function sketchEmail({ businessName, url, recordId, testMode, corrected = false }) {
   const notice = testMode
     ? `<div style="background:#fff4cc;border:1px solid #e4c34d;padding:14px 16px;margin-bottom:24px"><strong>SiteSnap scenario 04 test</strong><br>This message was redirected to the approved test inbox and was not sent to the customer.</div>`
     : "";
   return {
     subject: `${testMode ? `[SiteSnap 04 Test${corrected ? " — Corrected" : ""}] ` : ""}Hi ${businessName}, your site sketch is here!`,
+    text: `Hi ${businessName},\n\nYour website sketch is ready: ${url}\n\nReview it and request changes here: https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}`,
     html: `<div dir="ltr" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:24px;overflow:hidden;color:#0f172a">
       <div style="background:#000;padding:30px 20px;text-align:center;color:#fff"><div style="font-size:10px;font-weight:900;letter-spacing:.25em;text-transform:uppercase">SiteSnap • Pure Simplicity</div><h1 style="font-size:24px">Your Website Sketch is Ready!</h1></div>
       <div style="padding:36px 30px;line-height:1.65">${notice}<p style="font-size:18px;font-weight:800">Hi ${escapeHtml(businessName)},</p><p>Exciting news! We generated the initial draft of your website. This first sketch shows the design, structure and mobile experience prepared for your business.</p><div style="text-align:center;margin:36px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#0070f3;color:#fff;padding:17px 32px;border-radius:999px;text-decoration:none;font-weight:900">View Your Site Draft →</a></div><div style="border:3px solid #000;padding:24px;border-radius:24px;background:#f8fafc"><strong>What’s next?</strong><p>Review the draft, then request revisions or continue to finalize your website.</p><a href="https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}" style="color:#0070f3;font-weight:800">Personalize this sketch →</a></div></div>
@@ -727,6 +728,11 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         to: recipient,
         ...sketchEmail({ businessName, url: draftUrl, recordId: id, testMode: emailRedirected })
       }));
+      await airtable.updateRecord(id, {
+        "Sketch Delivery Status": "sent",
+        "Sketch Delivered At": new Date().toISOString(),
+        "Generation Status": "Sketch Sent"
+      });
       return {
         success: true,
         recoveredEmail: true,
@@ -992,6 +998,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     if (!recipient) throw new Error("No email recipient is available");
     const email = sketchEmail({ businessName: facts.businessName, url: draftUrl, recordId: id, testMode: emailRedirected });
     await runStage("email", timings, () => mail.send({ to: recipient, ...email }));
+    if (!options.testMode) {
+      await airtable.updateRecord(id, {
+        "Sketch Delivery Status": "sent",
+        "Sketch Delivered At": new Date().toISOString(),
+        "Generation Status": "Sketch Sent"
+      });
+    }
   }
   return {
     success: true,
@@ -1107,13 +1120,73 @@ export async function repairFirstSketchTest(dependencies, input = {}) {
 export async function runFirstSketchQueue(dependencies, options = {}) {
   const cutover = text(options.cutoverAt);
   if (!cutover || !Number.isFinite(Date.parse(cutover))) throw new Error("SCENARIO_04_CUTOVER_AT is not configured");
-  const formula = `AND({Business Name}!="",{Draft Site URL}="",IS_AFTER(CREATED_TIME(),'${cutover}'))`;
   const records = await dependencies.airtable.listRecords(dependencies.config.airtable.tableId, {
-    filterByFormula: formula,
-    maxRecords: 20,
+    fields: [
+      "Business ID", "Business Name", "Customer Email", "Draft Site URL", "Delivery Channel",
+      "Instantly Reply Email ID", "Reply Mailbox", "Source Email Thread ID", "Sketch Delivery Status"
+    ],
     sort: [{ field: "Created At", direction: "asc" }]
   });
-  const candidate = records.find((record) => recordIdPattern.test(text(record.fields?.["Business ID"])));
+  const candidate = records.find((record) => {
+    const fields = record.fields || {};
+    if (Date.parse(record.createdTime) <= Date.parse(cutover)) return false;
+    if (!recordIdPattern.test(text(fields["Business ID"]))) return false;
+    if (text(fields["Sketch Delivery Status"]).toLowerCase() === "sent") return false;
+    return true;
+  });
   if (!candidate) return { success: true, processed: 0 };
-  return { processed: 1, ...(await runFirstSketch(candidate.id, dependencies)) };
+  const fields = candidate.fields || {};
+  const channel = text(fields["Delivery Channel"]).toLowerCase();
+  if (channel !== "instantly_reply") {
+    const result = await runFirstSketch(candidate.id, dependencies, {
+      retryEmail: Boolean(text(fields["Draft Site URL"]))
+    });
+    return { processed: 1, deliveryChannel: "direct_email", ...result };
+  }
+  if (!dependencies.instantly) throw new Error("Instantly is not configured for sketch replies");
+  const messageId = text(fields["Instantly Reply Email ID"]);
+  const mailbox = text(fields["Reply Mailbox"]);
+  if (!messageId || !mailbox) {
+    const error = new Error("Reply job is missing the Instantly message or mailbox");
+    error.code = "SCENARIO_04_REPLY_CONTEXT_MISSING";
+    throw error;
+  }
+  const generated = await runFirstSketch(candidate.id, dependencies, { skipEmail: true });
+  const draftUrl = text(generated.draftUrl || fields["Draft Site URL"]);
+  if (!draftUrl) throw new Error("Sketch generation did not return a draft URL");
+  const email = sketchEmail({
+    businessName: text(fields["Business Name"], "there"),
+    url: draftUrl,
+    recordId: candidate.id,
+    testMode: false
+  });
+  const reply = await dependencies.instantly.replyToEmail({
+    reply_to_uuid: messageId,
+    eaccount: mailbox,
+    subject: email.subject,
+    body: { html: email.html, text: email.text }
+  });
+  const deliveredAt = new Date().toISOString();
+  await dependencies.airtable.updateRecord(candidate.id, {
+    "Sketch Delivery Status": "sent",
+    "Sketch Delivered At": deliveredAt,
+    "Generation Status": "Sketch Sent",
+    "Instantly Sketch Reply ID": text(reply?.id || reply?.email_id)
+  });
+  const sourceThreadId = text(fields["Source Email Thread ID"]);
+  if (sourceThreadId) {
+    await dependencies.airtable.updateRecordInTable(dependencies.config.airtable.emailThreadsTableId, sourceThreadId, {
+      "Reply Status": "sketch_sent",
+      "Sketch Sent At": deliveredAt,
+      "Draft Site URL": draftUrl,
+      "Instantly Sketch Reply ID": text(reply?.id || reply?.email_id)
+    });
+  }
+  return {
+    processed: 1,
+    ...generated,
+    deliveryChannel: "instantly_reply",
+    sketchReplySent: true,
+    replyId: text(reply?.id || reply?.email_id)
+  };
 }

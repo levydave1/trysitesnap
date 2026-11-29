@@ -61,7 +61,8 @@ CATEGORY_GROUPS = {
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Discover Overture leads without sending email")
     parser.add_argument("--release", default=os.getenv("OVERTURE_RELEASE", DEFAULT_RELEASE))
-    parser.add_argument("--limit", type=int, default=int(os.getenv("OVERTURE_DISCOVERY_LIMIT", "1000")))
+    parser.add_argument("--limit", type=int, default=int(os.getenv("OVERTURE_DISCOVERY_LIMIT", "150")))
+    parser.add_argument("--accepted-target", type=int, default=int(os.getenv("OVERTURE_ACCEPTED_TARGET", "100")))
     parser.add_argument("--states", default=os.getenv("OVERTURE_STATES", ""))
     parser.add_argument("--region", choices=sorted(STATE_GROUPS), default=os.getenv("OVERTURE_REGION") or None)
     parser.add_argument("--category-groups", default=os.getenv("OVERTURE_CATEGORY_GROUPS", ""))
@@ -146,7 +147,7 @@ def fresh_github_oidc_token() -> str:
         return str(json.loads(response.read().decode("utf-8")).get("value", "")).strip()
 
 
-def post_batches(places: list[dict], url: str, secret: str, dry_run: bool) -> dict:
+def post_batches(places: list[dict], url: str, secret: str, dry_run: bool, accepted_target: int = 100) -> dict:
     totals = {
         "inspected": 0,
         "accepted": 0,
@@ -157,6 +158,7 @@ def post_batches(places: list[dict], url: str, secret: str, dry_run: bool) -> di
     }
     rejection_counts: dict[str, int] = {}
     run_name = f"Overture {dt.datetime.now(dt.timezone.utc).date().isoformat()}"
+    accepted_target = max(1, min(100, accepted_target))
     for index in range(0, len(places), 25):
         batch_secret = fresh_github_oidc_token() or secret
         if not batch_secret:
@@ -181,6 +183,8 @@ def post_batches(places: list[dict], url: str, secret: str, dry_run: bool) -> di
             totals[key] += int(result.get(key, 0))
         for key, value in result.get("rejectionCounts", {}).items():
             rejection_counts[key] = rejection_counts.get(key, 0) + int(value)
+        if totals["accepted"] >= accepted_target:
+            break
     totals["rejectionCounts"] = rejection_counts
     totals["dryRun"] = dry_run
     return totals
@@ -219,7 +223,7 @@ def main() -> int:
         return 0
     if not secret and not (os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL") and os.getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")):
         raise RuntimeError("OVERTURE_INGEST_SECRET is required unless --no-post is used")
-    result = post_batches(places, url, secret, args.api_dry_run)
+    result = post_batches(places, url, secret, args.api_dry_run, args.accepted_target)
     print(json.dumps({
         "success": True,
         "posted": True,
@@ -227,6 +231,7 @@ def main() -> int:
         "region": region,
         "states": states,
         "categoryGroups": category_groups,
+        "acceptedTarget": args.accepted_target,
         **result,
     }))
     return 0

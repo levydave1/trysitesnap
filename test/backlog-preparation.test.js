@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   auditExistingBacklog,
+  backlogDraftVersion,
+  markExistingUnsentBacklog,
   prepareExistingBacklogDrafts,
+  uploadPreparedBacklogDrafts,
   verifyExistingBacklog
 } from "../server/backlog-preparation.js";
 import { config } from "../server/config.js";
@@ -50,7 +53,7 @@ test("backlog audit excludes direct website inquiries and already-contacted reco
   assert.equal(result.pendingPaidVerification, 1);
 });
 
-test("backlog verification checks only unique uncontacted Outscraper leads", async () => {
+test("backlog verification checks unique uncontacted Outscraper and Overture leads", async () => {
   const updates = [];
   let calls = 0;
   const rawRecords = [
@@ -76,10 +79,10 @@ test("backlog verification checks only unique uncontacted Outscraper leads", asy
       }
     }
   }, { dns, now: new Date("2026-11-25T10:00:00.000Z") });
-  assert.equal(result.selected, 1);
-  assert.equal(result.approved, 1);
-  assert.equal(calls, 1);
-  assert.equal(updates.length, 1);
+  assert.equal(result.selected, 2);
+  assert.equal(result.approved, 2);
+  assert.equal(calls, 2);
+  assert.equal(updates.length, 2);
   assert.equal(updates[0].id, "rec01");
   assert.equal(updates[0].fields["Email Validation Provider"], "millionverifier");
 });
@@ -260,7 +263,7 @@ test("existing backlog drafts are idempotent", async () => {
       async listRecords(tableId) {
         return tableId === config.airtable.rawOutscraperTableId
           ? [approved]
-          : [thread("rec01", "owner@acme.test", "draft")];
+          : [{ ...thread("rec01", "owner@acme.test", "draft"), fields: { ...thread("rec01", "owner@acme.test", "draft").fields, "Draft Prompt Version": backlogDraftVersion } }];
       }
     }
   }, { dryRun: true, now: new Date("2026-11-25T10:00:00.000Z") });
@@ -316,4 +319,81 @@ test("a backlog cooldown with no eligible records does not fall back to immediat
   assert.equal(result.backlogRemainingBeforeRun, 0);
   assert.equal(result.selected, 0);
   assert.equal(calls, 0);
+});
+
+test("unsent backlog marking excludes site inquiries and blocks duplicate emails", async () => {
+  const updates = [];
+  const verified = {
+    "Lead Decision": "approved",
+    "Email Eligible": "yes",
+    "Email Validation Status": "GOOD",
+    "Email Validation Provider": "millionverifier",
+    "Email Validation Checked At": "2026-11-29T08:00:00Z",
+    "Email Catch All": "no",
+    "Email Disposable": "no",
+    "Email Risky": "no"
+  };
+  const records = [
+    raw("rec01", { Email: "ready@acme.test", ...verified }),
+    raw("rec02", { Email: "pending@acme.test" }),
+    raw("rec03", { Email: "ready@acme.test" }),
+    raw("rec04", { "Source System": "site", Email: "direct@acme.test" })
+  ];
+  const result = await markExistingUnsentBacklog({
+    config,
+    data: {
+      async listRecords(tableId) { return tableId === config.airtable.rawOutscraperTableId ? records : []; },
+      async updateRecordsInTable(_tableId, batch) { updates.push(...batch); return batch; }
+    }
+  }, { now: new Date("2026-11-29T10:00:00Z") });
+  assert.equal(result.scanned, 3);
+  assert.equal(result.counts.ready_for_copy, 1);
+  assert.equal(result.counts.pending_verification, 1);
+  assert.equal(result.counts.duplicate_blocked, 1);
+  assert.equal(updates.some((update) => update.id === "rec04"), false);
+});
+
+test("only a current verified lead with a stored draft is uploaded to Instantly", async () => {
+  const calls = [];
+  const verified = raw("rec01", {
+    Email: "owner@acme.test",
+    "Lead Decision": "approved",
+    "Email Eligible": "yes",
+    "Email Validation Status": "GOOD",
+    "Email Validation Provider": "millionverifier",
+    "Email Validation Checked At": "2026-11-29T08:00:00Z",
+    "Email Catch All": "no",
+    "Email Disposable": "no",
+    "Email Risky": "no"
+  });
+  const draft = {
+    id: "recDraft",
+    createdTime: "2026-11-29T09:00:00Z",
+    fields: {
+      "Business ID": [verified.id],
+      "Business Name": "Acme",
+      "To Email": "owner@acme.test",
+      Subject: "Acme homepage",
+      Body: "Stored copy exists before upload",
+      "Reply Status": "draft",
+      "Draft Prompt Version": backlogDraftVersion
+    }
+  };
+  const result = await uploadPreparedBacklogDrafts({
+    config,
+    data: {
+      async listRecords(tableId) { return tableId === config.airtable.rawOutscraperTableId ? [verified] : [draft]; },
+      async updateRecordInTable(tableId, id, fields) { calls.push(["update", tableId, id, fields]); }
+    },
+    instantly: {
+      async createLead(payload) { calls.push(["instantly", payload]); return { id: "instant-lead-1" }; },
+      async listLeads() { return { items: [] }; }
+    }
+  }, { now: new Date("2026-11-29T10:00:00Z") });
+  assert.equal(result.uploaded, 1);
+  assert.equal(calls[0][0], "instantly");
+  assert.equal(calls[0][1].custom_variables.emailBody, "Stored copy exists before upload");
+  assert.equal(calls[0][1].verify_leads_on_import, false);
+  assert.equal(calls[1][3][config.airtable.emailThreadFields.status], "queued");
+  assert.equal(calls[2][3]["Cold Outreach Queue"], "queued_in_instantly");
 });

@@ -445,7 +445,7 @@ test("04 live mode mirrors the Make fields and notifies after deployment", async
   const deps = dependencies();
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps);
   assert.equal(result.airtableUpdated, true);
-  assert.equal(deps.calls.updates.length, 1);
+  assert.equal(deps.calls.updates.length, 2);
   const update = deps.calls.updates[0].fields;
   assert.equal(update[config.firstSketch.fields.customerEmail], "customer@example.com");
   assert.equal(update[config.firstSketch.fields.auditedOutput], update[config.firstSketch.fields.claudeOutput]);
@@ -453,6 +453,7 @@ test("04 live mode mirrors the Make fields and notifies after deployment", async
   assert.match(update[config.firstSketch.fields.htmlTake1], /"index.html"/);
   assert.equal(deps.calls.mail[0].to, "customer@example.com");
   assert.equal(deps.calls.telegram.length, 0);
+  assert.equal(deps.calls.updates[1].fields["Sketch Delivery Status"], "sent");
   assert.match(deps.calls.deployments[0], /sitesnap-open-tracker/);
 });
 
@@ -484,7 +485,9 @@ test("04 recovers only the failed email stage for an existing live draft", async
   assert.equal(result.recoveredEmail, true);
   assert.equal(result.draftUrl, "https://existing-preview.vercel.app");
   assert.equal(deps.calls.deployments.length, 0);
-  assert.equal(deps.calls.updates.length, 0);
+  assert.equal(deps.calls.updates.length, 1);
+  assert.equal(deps.calls.updates[0].fields["Sketch Delivery Status"], "sent");
+  assert.equal(deps.calls.updates[0].fields["Generation Status"], "Sketch Sent");
   assert.equal(deps.calls.mail.length, 1);
   assert.equal(deps.calls.mail[0].to, "customer@example.com");
 });
