@@ -166,6 +166,12 @@ function lucideIconName(token) {
   return icons[key] || "circle-check";
 }
 
+function heroMotionMode(recordId, businessName) {
+  let hash = 0;
+  for (const character of `${recordId}:${businessName}`) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  return hash % 2 ? "mosaic" : "drift";
+}
+
 function normalizeGeneratedHtml(rawHtml, facts, suppressedEmails = []) {
   const phone = localUsPhone(facts.phone);
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
@@ -450,7 +456,7 @@ Preserve valid images and photo-card layout. Use object-top for people and objec
 
 Use exact source testimonials/ratings only. When quotes do not exist, use factual trust/value cards without quotes or invented people. Add one valid FAQPage JSON-LD script in head with 3–4 factual questions only; no visible FAQ. Keep one hidden <template id="sitesnap-category-note"> sentence under 24 words before body closes.
 
-Add the SiteSnap motion system once as progressive enhancement: hero zoom 8–12s, card/image hover 300–500ms, and scroll reveals 900–1400ms for featured services, compact services and at least one other section. Content must remain visible if JS fails; add body.ss-motion-ready only inside guarded JS, support prefers-reduced-motion, and avoid duplicate CSS/JS. Do not add the SiteSnap floating button, modal, final banner, tracker or wrapper comments; those are injected later.
+Add the SiteSnap motion system once as progressive enhancement for card/image hover 300–500ms and scroll reveals 900–1400ms for featured services, compact services and at least one other section. Leave the Hero photo unanimated because SiteSnap injects one deterministic Hero effect after QA. Content must remain visible if JS fails; add body.ss-motion-ready only inside guarded JS, support prefers-reduced-motion, and avoid duplicate CSS/JS. Do not add the SiteSnap floating button, modal, final banner, tracker or wrapper comments; those are injected later.
 
 Final verification: count the actual main service cards after repair and keep exactly 4 or exactly 6 (never 5, 7 or a CTA disguised as a service); all required sections survive; compact service and process mobile rows are correct; no form or old-site links remain; map/logo/images/phones are valid; FAQ JSON-LD and category note appear once; motion is fail-safe; HTML is complete.`;
 }
@@ -483,6 +489,7 @@ function stockSearchQuery(facts) {
 
 function injectSiteSnapControls(rawHtml, recordId, facts, { trackOpen = true, testMode = false, testSecret = "", suppressedEmails = [] } = {}) {
   const html = normalizeGeneratedHtml(rawHtml, facts, suppressedEmails);
+  const heroMotion = heroMotionMode(recordId, facts.businessName);
   const category = html.match(/<template id="sitesnap-category-note">\s*([\s\S]*?)\s*<\/template>/i)?.[1] || "This design was tailored to the business category, local audience and verified brand cues.";
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
   const phone = localUsPhone(facts.phone);
@@ -536,7 +543,25 @@ photos.forEach(function(img){img.addEventListener("error",function(){setTimeout(
 setTimeout(function(){photos.forEach(function(img){if(img.complete&&img.naturalWidth===0)repairPhoto(img,true)})},2500);
 sections.slice(1).forEach(function(x){x.classList.add("sitesnap-reveal")});
 if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sitesnap-visible");io.unobserve(e.target)}})},{threshold:.08});sections.slice(1).forEach(function(x){io.observe(x)})}else{sections.forEach(function(x){x.classList.add("sitesnap-visible")})}
-var hero=sections[0]&&sections[0].querySelector("img");if(hero)hero.classList.add("sitesnap-hero-image")
+var heroSection=document.getElementById("hero")||sections[0],hero=heroSection&&heroSection.querySelector("img"),heroMotion=${JSON.stringify(heroMotion)};
+function startHeroMotion(){
+  if(!hero||hero.dataset.sitesnapHeroReady)return;
+  hero.dataset.sitesnapHeroReady="true";
+  if(hero.naturalWidth<1200||hero.naturalHeight<600){hero.dataset.sitesnapHeroRejected="small";hero.style.display="none";return}
+  hero.classList.add("sitesnap-hero-image");hero.dataset.sitesnapHeroMotion=heroMotion;if(heroSection)heroSection.dataset.sitesnapHeroMotion=heroMotion;
+  if(heroMotion!=="mosaic"||matchMedia("(prefers-reduced-motion: reduce)").matches){hero.classList.add("sitesnap-hero-drift");return}
+  var stage=hero.parentElement;if(!stage)return;stage.classList.add("sitesnap-hero-stage","sitesnap-mosaic-running");
+  var layer=document.createElement("div");layer.className="sitesnap-hero-mosaic-layer";layer.setAttribute("aria-hidden","true");
+  var source=hero.currentSrc||hero.src,position=getComputedStyle(hero).objectPosition||"50% 50%";
+  for(var row=0;row<3;row++){for(var column=0;column<4;column++){
+    var tile=document.createElement("span"),copy=document.createElement("img"),index=row*4+column;
+    tile.className="sitesnap-hero-tile";tile.style.left=(column*25)+"%";tile.style.top=(row*100/3)+"%";tile.style.width="25.1%";tile.style.height="33.45%";tile.style.setProperty("--sitesnap-tile-delay",(index*42)+"ms");tile.style.setProperty("--sitesnap-tile-x",((column%2?1:-1)*(5+row*2))+"px");tile.style.setProperty("--sitesnap-tile-y",((row-1)*7)+"px");
+    copy.src=source;copy.alt="";copy.style.left=(-column*100)+"%";copy.style.top=(-row*100)+"%";copy.style.objectPosition=position;tile.appendChild(copy);layer.appendChild(tile)
+  }}
+  stage.insertBefore(layer,hero.nextSibling);requestAnimationFrame(function(){layer.classList.add("sitesnap-mosaic-visible")});
+  setTimeout(function(){stage.classList.remove("sitesnap-mosaic-running");stage.classList.add("sitesnap-mosaic-complete");layer.classList.add("sitesnap-mosaic-finished")},1250)
+}
+if(hero){if(hero.complete)startHeroMotion();else{hero.addEventListener("load",startHeroMotion,{once:true});hero.addEventListener("error",function(){hero.dataset.sitesnapHeroRejected="load-error"},{once:true})}}
 })();</script>`;
   const block = `<style data-sitesnap-preview>
 html,body{max-width:100%;overflow-x:hidden}
@@ -553,9 +578,9 @@ footer:not([data-sitesnap-footer]){background:#062f26!important;color:#f8fafc!im
 .sitesnap-design-notes-overlay{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.72)}
 .sitesnap-design-notes-overlay[data-open="true"]{display:flex}.sitesnap-design-notes-card{position:relative;width:min(620px,100%);max-height:85vh;overflow:auto;border-radius:24px;background:#fff;padding:32px;color:#0f172a;box-shadow:0 25px 70px rgba(0,0,0,.35);font:500 16px/1.65 Inter,system-ui,sans-serif}.sitesnap-design-notes-close{position:absolute;right:14px;top:10px;border:0;background:transparent;font-size:28px;cursor:pointer;min-width:44px;min-height:44px}
 #finalize-section{clear:both;padding:70px 20px;border-top:5px solid #facc15;background:#0070f3;text-align:center;font-family:Inter,system-ui,sans-serif}#finalize-section h2{margin:0 0 18px;color:#facc15;font-size:clamp(32px,6vw,48px);font-weight:900}#finalize-section p{max-width:800px;margin:0 auto 30px;color:#fff;font-size:18px;line-height:1.65}#finalize-section a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border-radius:999px;background:#facc15;color:#0754b8;padding:14px 28px;text-decoration:none;font-weight:900}
-.sitesnap-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s ease,transform .9s ease}.sitesnap-reveal.sitesnap-visible{opacity:1;transform:none}.sitesnap-hero-image{animation:sitesnap-hero-zoom 12s ease-in-out infinite alternate}@keyframes sitesnap-hero-zoom{from{transform:scale(1)}to{transform:scale(1.045)}}
+.sitesnap-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s ease,transform .9s ease}.sitesnap-reveal.sitesnap-visible{opacity:1;transform:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-drift{animation:sitesnap-hero-drift 13s ease-in-out infinite alternate!important;will-change:transform}.sitesnap-hero-stage{position:relative!important;overflow:hidden!important}.sitesnap-hero-stage>.sitesnap-hero-image{transition:filter .85s ease,transform .85s ease}.sitesnap-hero-stage.sitesnap-mosaic-running>.sitesnap-hero-image{filter:blur(7px);transform:scale(1.025)}.sitesnap-hero-mosaic-layer{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;transition:opacity .45s ease}.sitesnap-hero-tile{position:absolute;overflow:hidden;opacity:0;transform:translate3d(var(--sitesnap-tile-x),var(--sitesnap-tile-y),0) scale(.985)}.sitesnap-hero-tile img{position:absolute;width:400%;height:300%;max-width:none;object-fit:cover}.sitesnap-mosaic-visible .sitesnap-hero-tile{animation:sitesnap-hero-tile-in .62s cubic-bezier(.22,1,.36,1) var(--sitesnap-tile-delay) forwards}.sitesnap-mosaic-finished{opacity:0}.sitesnap-mosaic-complete>.sitesnap-hero-image{filter:none;transform:none}@keyframes sitesnap-hero-drift{from{transform:scale(1.025) translate3d(-.7%,0,0)}to{transform:scale(1.055) translate3d(.7%,0,0)}}@keyframes sitesnap-hero-tile-in{to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 @media(max-width:480px){.sitesnap-preview-cta{right:16px;bottom:16px;width:50px;height:50px;min-height:50px;padding:0;font-size:0}.sitesnap-preview-cta:before{content:"💡";font-size:21px;line-height:1}.sitesnap-design-notes-card{padding:28px 22px}#finalize-section{padding:56px 18px}}
-@media(prefers-reduced-motion:reduce){.sitesnap-reveal{opacity:1;transform:none;transition:none}.sitesnap-hero-image{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.sitesnap-reveal{opacity:1;transform:none;transition:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-mosaic-layer{display:none!important}.sitesnap-hero-stage>.sitesnap-hero-image{filter:none!important;transform:none!important;transition:none!important}}
 </style>
 ${contact}
 ${mapBlock}

@@ -37,6 +37,23 @@ export function safeRemoteUrl(value, base) {
   }
 }
 
+function highResolutionImageUrl(value) {
+  try {
+    const url = new URL(value);
+    if (/(?:^|\.)wixstatic\.com$/i.test(url.hostname) && /\/v1\//i.test(url.pathname)) {
+      url.pathname = url.pathname.split(/\/v1\//i)[0];
+      url.search = "";
+    }
+    if (/(?:^|\.)squarespace-cdn\.com$|^static\d*\.squarespace\.com$/i.test(url.hostname)) {
+      const format = url.searchParams.get("format");
+      if (format && /^\d+w$/i.test(format)) url.searchParams.set("format", "1800w");
+    }
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+
 function tagAttributes(tag) {
   const output = {};
   const pattern = /([:\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
@@ -206,12 +223,19 @@ export function buildImageCandidates({ facts = {}, research = {}, stock = {}, we
   const unique = [];
   const seen = new Set();
   for (const candidate of raw) {
-    const url = safeRemoteUrl(candidate.url);
-    if (!url || rejectPhotoUrl(url, candidate.alt)) continue;
+    const sourceUrl = safeRemoteUrl(candidate.url);
+    if (!sourceUrl || rejectPhotoUrl(sourceUrl, candidate.alt)) continue;
+    const url = highResolutionImageUrl(sourceUrl);
+    const upgraded = url !== sourceUrl;
     const key = url.replace(/[?#].*$/, "");
     if (seen.has(key)) continue;
     seen.add(key);
-    unique.push({ ...candidate, url });
+    unique.push({
+      ...candidate,
+      url,
+      width: upgraded ? null : candidate.width,
+      height: upgraded ? null : candidate.height
+    });
   }
   return unique.map(normalizeCandidate).filter((candidate) => candidate.kind !== "logo").sort((left, right) => right.heuristicScore - left.heuristicScore).slice(0, 40);
 }
@@ -268,6 +292,8 @@ function publicCandidate(candidate, role) {
     role,
     url: candidate.url,
     source: candidate.source,
+    width: candidate.width,
+    height: candidate.height,
     imageType: text(candidate.vision?.imageType || candidate.kind, "unknown"),
     description: text(candidate.vision?.description || candidate.alt || candidate.context).slice(0, 240),
     pageUrl: candidate.pageUrl || ""
@@ -288,7 +314,13 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
   const authentic = usable.filter((candidate) => candidate.source !== "stock");
   const stock = usable.filter((candidate) => candidate.source === "stock");
   const ranked = (items, role) => [...items].sort((left, right) => roleScore(right, role) - roleScore(left, role));
-  const hero = ranked(authentic.length ? authentic : stock, "hero")[0] || null;
+  const heroResolutionEligible = (candidate) => (
+    (!candidate.width || candidate.width >= 1200)
+    && (!candidate.height || candidate.height >= 600)
+  );
+  const authenticHero = authentic.filter(heroResolutionEligible);
+  const stockHero = stock.filter(heroResolutionEligible);
+  const hero = ranked(authenticHero.length ? authenticHero : stockHero, "hero")[0] || null;
   const used = new Set(hero ? [hero.url] : []);
   const about = ranked(authentic.filter((candidate) => !used.has(candidate.url)), "about")[0] || null;
   if (about) used.add(about.url);
@@ -314,7 +346,8 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
       stock: candidates.filter((candidate) => candidate.source === "stock").length,
       visionAnalyzed: analyses.size,
       visionFailed: failedIds.size,
-      unverifiedResearchExcluded: enriched.filter((candidate) => candidate.unverifiedResearch).length
+      unverifiedResearchExcluded: enriched.filter((candidate) => candidate.unverifiedResearch).length,
+      smallHeroExcluded: usable.filter((candidate) => !heroResolutionEligible(candidate)).length
     }
   };
 }

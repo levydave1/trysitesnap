@@ -313,6 +313,17 @@ test("04 deterministically replaces icon placeholders and repairs mobile overflo
   assert.match(html, /data-sitesnap-extra-service="hidden"\]\{display:none!important\}/);
   assert.match(html, /sitesnapImageRepair/);
   assert.match(html, /naturalWidth>=240/);
+  assert.match(html, /heroMotion="mosaic"/);
+  assert.match(html, /sitesnap-hero-mosaic-layer/);
+  assert.match(html, /naturalWidth<1200\|\|hero\.naturalHeight<600/);
+  assert.match(html, /sitesnap-hero-tile-in/);
+});
+
+test("04 assigns the alternate subtle drift Hero motion deterministically", async () => {
+  const deps = dependencies();
+  await runFirstSketch("recABCDEFGHIJKLMO", deps, { testMode: true });
+  assert.match(deps.calls.deployments[0], /heroMotion="drift"/);
+  assert.match(deps.calls.deployments[0], /sitesnap-hero-drift/);
 });
 
 test("04 still deploys when every optional research and AI provider fails", async () => {

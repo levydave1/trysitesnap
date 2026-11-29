@@ -22,6 +22,16 @@ test("website image discovery extracts real page assets and skips logos", async 
   ]);
 });
 
+test("Wix thumbnails are upgraded to the original media asset before ranking", () => {
+  const thumbnail = "https://static.wixstatic.com/media/photo~mv2.jpg/v1/fill/w_313,h_312,q_90,enc_avif,quality_auto/photo~mv2.jpg";
+  const candidates = buildImageCandidates({
+    websiteCandidates: [{ url: thumbnail, source: "existing_website", alt: "Real salon work", width: 313, height: 312 }]
+  });
+  assert.equal(candidates[0].url, "https://static.wixstatic.com/media/photo~mv2.jpg");
+  assert.equal(candidates[0].width, null);
+  assert.equal(candidates[0].height, null);
+});
+
 test("asset manifest makes an authentic storefront the hero and keeps stock as fallback", () => {
   const candidates = buildImageCandidates({
     facts: {
@@ -68,6 +78,22 @@ test("asset manifest rejects failed and visibly unusable official images and fil
   assert.ok(manifest.services.some((item) => item.source === "stock"));
   assert.ok(!manifest.services.some((item) => /blurred|unreachable/.test(item.url)));
   assert.equal(manifest.counts.visionFailed, 1);
+});
+
+test("asset manifest never promotes a known small image into the Hero", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: [
+      { url: "https://example.com/small-work.jpg", source: "existing_website", alt: "service work", width: 640, height: 480 },
+      { url: "https://example.com/large-work.jpg", source: "existing_website", alt: "service work", width: 1800, height: 1200 }
+    ]
+  });
+  const byUrl = new Map(candidates.map((candidate) => [candidate.url, candidate.id]));
+  const manifest = buildImageAssetManifest(candidates, { results: [
+    { id: byUrl.get("https://example.com/small-work.jpg"), imageType: "service_work", businessSpecific: 95, qualityScore: 95, heroScore: 99, description: "Sharp business work" },
+    { id: byUrl.get("https://example.com/large-work.jpg"), imageType: "service_work", businessSpecific: 80, qualityScore: 85, heroScore: 85, description: "Sharp business work" }
+  ] });
+  assert.equal(manifest.hero.url, "https://example.com/large-work.jpg");
+  assert.equal(manifest.counts.smallHeroExcluded, 1);
 });
 
 test("asset manifest rejects a real but visibly unrelated official-site photo", () => {
