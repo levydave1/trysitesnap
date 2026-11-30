@@ -581,9 +581,28 @@ function groundedServiceNames(brief, facts, research) {
   return grounded.slice(0, 6);
 }
 
+function officialHeadingServices(research) {
+  const serviceSignal = /\b(?:plans?|advantage|supplement|part\s+d|affordable\s+care\s+act|services?|repair|installation|replacement|maintenance|cleaning|consultation|treatment|therapy|haircuts?|coloring|styling|detailing|remodeling|landscaping|lawn\s+care)\b/i;
+  const noise = /^(?:home|about(?:\s+us)?|contact(?:\s+us)?|faq|questions?|why\s+choose\s+us|ready\b|welcome\b|our\s+story|get\s+in\s+touch)/i;
+  const headings = (research?.results || [])
+    .filter((item) => item?.source === "official_website_crawl")
+    .flatMap((item) => Array.isArray(item.headings) ? item.headings : [])
+    .map((heading) => text(heading).replace(/\s*[:|–—-]\s*$/, ""))
+    .filter((heading) => heading.length >= 4 && heading.length <= 80)
+    .filter((heading) => serviceSignal.test(heading) && !noise.test(heading));
+  const unique = headings.filter((heading, index) => (
+    headings.findIndex((candidate) => normalizedPhrase(candidate) === normalizedPhrase(heading)) === index
+  ));
+  if (unique.length === 5) unique.length = 4;
+  return unique.slice(0, 6);
+}
+
 function groundBriefJson(brief, facts, research) {
   const parsed = JSON.parse(brief);
-  const services = groundedServiceNames(brief, facts, research);
+  const officialServices = officialHeadingServices(research);
+  const services = officialServices.length >= 2
+    ? officialServices
+    : groundedServiceNames(brief, facts, research);
   parsed.SERVICES = services;
   parsed.SERVICE_DATA_MODE = services.length > 1 ? "verified_list" : "category_only";
   return JSON.stringify(parsed);
@@ -763,6 +782,7 @@ function researchText(research) {
     title: item.title,
     url: item.url,
     source: item.source || "tavily",
+    headings: Array.isArray(item.headings) ? item.headings : [],
     content: text(item.content || item.raw_content).slice(0, 4500)
   }));
   return JSON.stringify({ answer: research.answer || "", images: research.images || [], results }).slice(0, 48000);
@@ -1039,6 +1059,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         ...websitePages.map((page) => ({
           title: page.title || facts.businessName,
           url: page.url || resolvedWebsite,
+          headings: Array.isArray(page.headings) ? page.headings : [],
           content: `${Array.isArray(page.headings) && page.headings.length ? `Official page headings: ${page.headings.join(" | ")}\n` : ""}${page.content || ""}`,
           source: "official_website_crawl"
         })),

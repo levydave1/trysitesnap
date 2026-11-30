@@ -194,7 +194,7 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
     briefInput = user;
     return JSON.stringify({
       BUSINESS_NAME: "Medical Plan Choices",
-      SERVICES: ["Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"]
+      SERVICES: ["insurance_agency"]
     });
   };
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
