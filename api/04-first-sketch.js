@@ -138,6 +138,9 @@ export default async function firstSketchHandler(request, response) {
     return response.status(500).json({
       success: false,
       code: error.code || "SCENARIO_04_FAILED",
+      ...(String(request.query?.mode || "").trim() === "simulate_positive_reply_test" && error.diagnostics
+        ? { diagnostics: error.diagnostics }
+        : {}),
       ...(request.body?.test === true && error.stage ? { stage: error.stage } : {})
     });
   }

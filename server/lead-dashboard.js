@@ -96,7 +96,8 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
       "Main Photo URL", "Rating", "Reviews", "Working Hours", "Subtypes"
     ] }),
     data.listRecords(threadTableId, { fields: [
-      "Business ID", "Business Name", "To Email", "Subject", "Reply Status", "Queued At", "Instantly Lead ID"
+      "Business ID", "Business Name", "To Email", "Subject", "Reply Status", "Queued At",
+      "Instantly Lead ID", "Gmail Thread ID"
     ] }),
     data.listRecords(jobTableId, { fields: [
       "Business ID", "Delivery Channel", "Sketch Delivery Status"
@@ -111,16 +112,33 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
       && !["sent", "rejected", "disqualified", "blocked"].includes(lower(fields["Sketch Delivery Status"]));
   }).map((record) => linkedRecordId(record.fields?.["Business ID"])).filter(Boolean));
   const requestedRecordId = text(options.recordId);
+  const diagnostics = {
+    rawRecords: rawRecords.length,
+    threadRecords: threadRecords.length,
+    generationRecords: generationRecords.length,
+    linkedBusiness: 0,
+    leadFound: 0,
+    notBlocked: 0,
+    queuedInInstantly: 0,
+    emailMatched: 0,
+    businessProfile: 0
+  };
   const candidates = threadRecords.filter((thread) => {
     const fields = thread.fields || {};
     const businessId = linkedRecordId(fields["Business ID"]);
     const lead = rawById.get(businessId);
     const leadFields = lead?.fields || {};
+    if (businessId) diagnostics.linkedBusiness += 1;
+    if (lead) diagnostics.leadFound += 1;
     if (!lead || !businessId || blockedBusinessIds.has(businessId)) return false;
+    diagnostics.notBlocked += 1;
     if (requestedRecordId && businessId !== requestedRecordId) return false;
-    if (!queuedInstantlyStatus(fields["Reply Status"]) || !text(fields["Instantly Lead ID"])) return false;
+    if (!queuedInstantlyStatus(fields["Reply Status"])) return false;
+    diagnostics.queuedInInstantly += 1;
     if (lower(fields["To Email"]) !== lower(leadFields.Email)) return false;
+    diagnostics.emailMatched += 1;
     if (!hasBusinessProfile(leadFields)) return false;
+    diagnostics.businessProfile += 1;
     return true;
   }).sort((a, b) => {
     const verificationScore = (thread) => {
@@ -139,6 +157,7 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
     const error = new Error("No verified Instantly lead with a usable business profile is available for a safe reply test");
     error.code = "NO_SAFE_INSTANTLY_TEST_LEAD";
     error.status = 409;
+    error.diagnostics = diagnostics;
     throw error;
   }
   const businessId = linkedRecordId(outgoing.fields?.["Business ID"]);
