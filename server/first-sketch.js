@@ -480,7 +480,8 @@ const NON_OFFICIAL_WEBSITE_HOSTS = [
   "facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com", "twitter.com",
   "yelp.com", "bbb.org", "yellowpages.com", "mapquest.com", "nextdoor.com", "angi.com", "homeadvisor.com",
   "thumbtack.com", "tripadvisor.com", "bizprofile.net", "beforeinsuranceusa.com", "usabusinesssearch.com",
-  "sunfirematrix.com", "sunfireinc.com", "healthsherpa.com", "calendly.com", "acuityscheduling.com"
+  "sunfirematrix.com", "sunfireinc.com", "healthsherpa.com", "calendly.com", "acuityscheduling.com",
+  "trysitesnap.com", "snapsite-preview.vercel.app"
 ];
 
 function canonicalOfficialWebsite(value) {

@@ -138,6 +138,16 @@ test("04 promotes a Tavily result to the official website only when it matches t
   const research = {
     results: [
       {
+        title: "Medical Plan Choices | SiteSnap Preview",
+        url: "https://corp-preview-example-snapsite-preview.vercel.app/",
+        content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
+      },
+      {
+        title: "Medical Plan Choices Website Preview",
+        url: "https://trysitesnap.com/finalize?business=Medical%20Plan%20Choices",
+        content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
+      },
+      {
         title: "Enroll with Medical Plan Choices",
         url: "https://www.sunfirematrix.com/app/consumer/ember/?sfagid=16560096",
         content: "Medical Plan Choices in Largo, FL. Call 813-314-7575 to enroll."
