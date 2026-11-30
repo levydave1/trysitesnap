@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   buildImageAssetManifest,
   buildImageCandidates,
-  discoverWebsiteImageCandidates,
+  discoverWebsiteEvidence,
   orderedManifestImages,
   visionCandidates
 } from "./image-assets.js";
@@ -927,7 +927,7 @@ function screenshotUrl(accessKey, target, page2 = false) {
 export async function runFirstSketch(recordId, dependencies, options = {}) {
   const id = text(recordId);
   if (!recordIdPattern.test(id)) throw new Error("Invalid Airtable record ID");
-  const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, sketchVision, vercelDelivery, mail, config } = dependencies;
+  const { airtable, tavily, pexels, sketchBrief, sketchHtml, sketchAudit, sketchVision, vercelDelivery, mail, config, websiteDiscovery } = dependencies;
   if (!mail && !options.skipEmail) throw new Error("Mail relay is not configured");
   const timings = {};
   const currentYear = new Date().getUTCFullYear();
@@ -994,16 +994,36 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Prefer official sources and direct image links.`),
     pexels.search(stockSearchQuery(facts), (id.charCodeAt(id.length - 1) % 8) + 1)
   ]));
-  const research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
+  let research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
   const suppliedOfficialWebsite = canonicalOfficialWebsite(facts.website);
   const resolvedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
   const websiteResolvedByResearch = Boolean(resolvedWebsite && resolvedWebsite !== suppliedOfficialWebsite);
   if (resolvedWebsite) facts.website = resolvedWebsite;
   const [websiteResult] = await runStage("website_discovery", timings, () => Promise.allSettled([
-    resolvedWebsite ? discoverWebsiteImageCandidates(resolvedWebsite) : Promise.resolve([])
+    resolvedWebsite
+      ? (websiteDiscovery || discoverWebsiteEvidence)(resolvedWebsite)
+      : Promise.resolve({ images: [], pages: [] })
   ]));
-  const websiteCandidates = websiteResult.status === "fulfilled" ? websiteResult.value : [];
+  const websiteEvidence = websiteResult.status === "fulfilled"
+    ? websiteResult.value
+    : { images: [], pages: [] };
+  const websiteCandidates = Array.isArray(websiteEvidence) ? websiteEvidence : (websiteEvidence.images || []);
+  const websitePages = Array.isArray(websiteEvidence) ? [] : (websiteEvidence.pages || []);
+  if (websitePages.length) {
+    research = {
+      ...research,
+      results: [
+        ...websitePages.map((page) => ({
+          title: page.title || facts.businessName,
+          url: page.url || resolvedWebsite,
+          content: page.content || "",
+          source: "official_website_crawl"
+        })),
+        ...(research.results || [])
+      ]
+    };
+  }
   const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected";
   const evidence = businessEvidence(facts, research, websiteCandidates);
   if (!evidence.eligible) {
@@ -1324,6 +1344,12 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       repairProviderError,
       visionProviderFailed,
       imageAssets: assetManifest,
+      brief: JSON.parse(brief),
+      researchSources: (research.results || []).slice(0, 12).map((item) => ({
+        title: text(item.title),
+        url: text(item.url),
+        source: text(item.source, "tavily")
+      })),
       ...(options.includeHtml ? { html: finalHtml } : {})
     } : {}),
     timings,

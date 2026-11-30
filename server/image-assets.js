@@ -185,16 +185,16 @@ async function fetchWebsitePage(url, fetchImpl, timeoutMs) {
   return { url: response.url || url, html };
 }
 
-export async function discoverWebsiteImageCandidates(website, { fetchImpl = fetch, maxPages = 4, timeoutMs = 12000 } = {}) {
+export async function discoverWebsiteEvidence(website, { fetchImpl = fetch, maxPages = 4, timeoutMs = 12000 } = {}) {
   const startUrl = safeRemoteUrl(website);
-  if (!startUrl) return [];
+  if (!startUrl) return { images: [], pages: [] };
   let home;
   try {
     home = await fetchWebsitePage(startUrl, fetchImpl, timeoutMs);
   } catch {
-    return [];
+    return { images: [], pages: [] };
   }
-  if (!home) return [];
+  if (!home) return { images: [], pages: [] };
   const pages = [home];
   const links = relevantInternalLinks(home.html, home.url, Math.max(0, maxPages - 1));
   const extras = await Promise.allSettled(links.map((url) => fetchWebsitePage(url, fetchImpl, timeoutMs)));
@@ -208,14 +208,28 @@ export async function discoverWebsiteImageCandidates(website, { fetchImpl = fetc
     seen.add(key);
     unique.push(candidate);
   }
-  return unique.slice(0, 40);
+  return {
+    images: unique.slice(0, 40),
+    pages: pages.map((page) => ({
+      title: pageTitle(page.html),
+      url: page.url,
+      content: stripMarkup(page.html).slice(0, 16000)
+    })).filter((page) => page.content)
+  };
+}
+
+export async function discoverWebsiteImageCandidates(website, options = {}) {
+  const evidence = await discoverWebsiteEvidence(website, options);
+  return evidence.images;
 }
 
 export function buildImageCandidates({ facts = {}, research = {}, stock = {}, websiteCandidates = [] } = {}) {
   const raw = [];
   if (/^https:\/\//i.test(text(facts.mainPhoto))) raw.push({ url: facts.mainPhoto, source: "google_business", alt: `${facts.businessName || "Business"} Google Business main photo`, context: `${facts.category || ""} ${facts.city || ""}` });
   raw.push(...websiteCandidates);
-  for (const url of research.images || []) raw.push({ url, source: "web_research", alt: `${facts.businessName || "Business"} research image`, context: facts.website || "" });
+  if (!websiteCandidates.length) {
+    for (const url of research.images || []) raw.push({ url, source: "web_research", alt: `${facts.businessName || "Business"} research image`, context: facts.website || "" });
+  }
   for (const photo of stock.photos || []) {
     const url = photo.src?.large || photo.src?.landscape;
     if (url) raw.push({ url, source: "stock", alt: photo.alt || `${facts.category || "Business"} stock image`, width: photo.width, height: photo.height, context: "Pexels stock photo" });

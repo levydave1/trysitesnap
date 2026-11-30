@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildImageAssetManifest,
   buildImageCandidates,
+  discoverWebsiteEvidence,
   discoverWebsiteImageCandidates,
   visionCandidates
 } from "../server/image-assets.js";
@@ -20,6 +21,19 @@ test("website image discovery extracts real page assets and skips logos", async 
     "https://example.com/storefront.jpg",
     "https://example.com/team.jpg"
   ]);
+});
+
+test("website evidence includes official page copy for the brief", async () => {
+  const pages = new Map([
+    ["https://example.com/", `<!doctype html><html><head><title>Acme Coverage</title></head><body><h1>Acme Coverage</h1><p>Medicare Advantage Plans and Medicare Part D Plans.</p><a href="/about">About Us</a></body></html>`],
+    ["https://example.com/about", `<!doctype html><html><head><title>About Acme Coverage</title></head><body><p>Independent guidance for Florida families.</p></body></html>`]
+  ]);
+  const evidence = await discoverWebsiteEvidence("https://example.com", {
+    fetchImpl: async (url) => new Response(pages.get(String(url)), { status: pages.has(String(url)) ? 200 : 404, headers: { "Content-Type": "text/html" } })
+  });
+  assert.equal(evidence.pages.length, 2);
+  assert.match(evidence.pages[0].content, /Medicare Advantage Plans/);
+  assert.match(evidence.pages[1].content, /Florida families/);
 });
 
 test("Wix thumbnails are upgraded to the original media asset before ranking", () => {
@@ -113,7 +127,7 @@ test("asset manifest rejects a real but visibly unrelated official-site photo", 
   assert.ok(!JSON.stringify(manifest).includes("couple.jpg"));
 });
 
-test("asset manifest excludes web research images that were not visually verified", () => {
+test("official website assets suppress riskier Tavily research images", () => {
   const candidates = buildImageCandidates({
     research: { images: ["https://templates.example/unrelated-demo.jpg"] },
     websiteCandidates: [{ url: "https://business.example/real-work.jpg", source: "existing_website", alt: "real roof work" }],
@@ -125,5 +139,5 @@ test("asset manifest excludes web research images that were not visually verifie
   ] });
   assert.equal(manifest.hero.url, official.url);
   assert.ok(!JSON.stringify(manifest).includes("unrelated-demo"));
-  assert.equal(manifest.counts.unverifiedResearchExcluded, 1);
+  assert.equal(candidates.some((candidate) => candidate.url.includes("unrelated-demo")), false);
 });

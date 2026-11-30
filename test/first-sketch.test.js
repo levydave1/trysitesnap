@@ -155,6 +155,51 @@ test("04 promotes a Tavily result to the official website only when it matches t
   }), "");
 });
 
+test("04 mines resolved official-site copy for the brief and excludes unrelated Tavily images", async () => {
+  let briefInput = "";
+  const deps = dependencies({
+    websiteDiscovery: async () => ({
+      images: [{
+        url: "https://medicareplanchoices.org/images/agent.jpg",
+        source: "existing_website",
+        alt: "Medical Plan Choices agent"
+      }],
+      pages: [{
+        title: "Medical Plan Choices",
+        url: "https://medicareplanchoices.org/",
+        content: "Medical Plan Choices offers Medicare Advantage Plans, Medicare Supplement Plans, Affordable Care Act Plans, and Medicare Part D Plans in Florida."
+      }]
+    })
+  });
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Medical Plan Choices", Category: "Insurance Agency", Phone: "813-314-7575",
+    Address: "801 W Bay Dr #423", City: "Largo", State: "FL", Email: "lauren@example.com"
+  } });
+  deps.tavily.search = async () => ({
+    answer: "Medical Plan Choices in Largo",
+    images: ["https://www.sunfireinc.com/unrelated-community-event.webp"],
+    results: [{
+      title: "Medical Plan Choices",
+      url: "https://medicareplanchoices.org/contact",
+      content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
+    }]
+  });
+  deps.sketchBrief.generate = async ({ user }) => {
+    briefInput = user;
+    return JSON.stringify({
+      BUSINESS_NAME: "Medical Plan Choices",
+      SERVICES: ["Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"]
+    });
+  };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
+  assert.equal(result.resolvedWebsite, "https://medicareplanchoices.org/");
+  assert.match(briefInput, /Medicare Supplement Plans/);
+  assert.deepEqual(result.brief.SERVICES, [
+    "Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"
+  ]);
+  assert.ok(!JSON.stringify(result.imageAssets).includes("sunfireinc.com"));
+});
+
 test("04 disqualifies a sourced lead with no usable business profile before AI, deploy or email", async () => {
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
