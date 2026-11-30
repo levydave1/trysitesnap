@@ -21,6 +21,9 @@ test("dashboard can mark the unsent backlog and connect multiple reply mailboxes
   assert.match(dashboardHtml, /action=reply_mailboxes/);
   assert.match(dashboardHtml, /action:'save_reply_mailboxes'/);
   assert.match(dashboardHtml, /reply-mailbox:checked/);
+  assert.match(dashboardHtml, /id="runPositiveReplyTest"/);
+  assert.match(dashboardHtml, /action:'simulate_positive_reply_test'/);
+  assert.match(dashboardHtml, /SIMULATE_POSITIVE_REPLY_TEST/);
 });
 
 test("dashboard inline JavaScript remains syntactically valid", () => {
