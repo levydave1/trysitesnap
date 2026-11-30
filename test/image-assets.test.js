@@ -32,6 +32,7 @@ test("website evidence includes official page copy for the brief", async () => {
     fetchImpl: async (url) => new Response(pages.get(String(url)), { status: pages.has(String(url)) ? 200 : 404, headers: { "Content-Type": "text/html" } })
   });
   assert.equal(evidence.pages.length, 2);
+  assert.deepEqual(evidence.pages[0].headings, ["Acme Coverage"]);
   assert.match(evidence.pages[0].content, /Medicare Advantage Plans/);
   assert.match(evidence.pages[1].content, /Florida families/);
 });

@@ -592,7 +592,7 @@ function groundBriefJson(brief, facts, research) {
 function briefSystem() {
   return `You are a Senior Brand Strategist, Website Brief Writer, and UI Art Director for American local businesses.
 
-Create a strict JSON brief for a modern, high-converting single-page website. VERIFIED_CRM is the source of truth; research is supporting context only. Never invent facts, services, testimonials, ratings, review counts, licenses, guarantees, awards, locations served, business hours, ownership claims, or unsupported outcomes. SERVICES is a factual closed list: include a service only when its name appears in VERIFIED_CRM or in a research result that clearly names the same business and location. Never expand a broad category such as "Auto detailing service" into plausible sub-services. Use SERVICE_DATA_MODE="category_only" when only the broad category is verified, otherwise use "verified_list".
+Create a strict JSON brief for a modern, high-converting single-page website. VERIFIED_CRM is the source of truth. RESEARCH entries marked source="official_website_crawl" were downloaded from the verified official business domain and are also first-party sources of truth for services, about copy and business-specific claims; all other research is supporting context only. Never invent facts, services, testimonials, ratings, review counts, licenses, guarantees, awards, locations served, business hours, ownership claims, or unsupported outcomes. SERVICES is a factual closed list: include exact service names from VERIFIED_CRM or from headings/content in official_website_crawl. Prioritize explicit official page headings such as named plans or service types over a broad CRM category. Include a service from other research only when it clearly names the same business and location. Never expand a broad category such as "Auto detailing service" into plausible sub-services. Use SERVICE_DATA_MODE="category_only" when only the broad category is verified, otherwise use "verified_list".
 
 The design must feel specific to this business rather than a repeated template. Use existing website, logo, social profiles and images as brand cues, not as a layout to copy. Choose exactly one coherent value for every design decision: DESIGN_ARCHETYPE, PALETTE_ID, BACKGROUND_MODE, NEUTRAL_FAMILY, FONT_PAIR, LAYOUT_VARIANT, HERO_STYLE, SECTION_STYLE and IMAGE_TREATMENT. Existing colors and recommended colors are different fields. Make PRIMARY_COLOR, ACCENT_COLOR, BACKGROUND_COLOR, TEXT_COLOR, RECOMMENDED_COLORS, PALETTE_ID, BACKGROUND_MODE, AVOID_COLORS and CLAUDE_DESIGN_INSTRUCTIONS agree with one another.
 
@@ -762,6 +762,7 @@ function researchText(research) {
   const results = (research.results || []).slice(0, 10).map((item) => ({
     title: item.title,
     url: item.url,
+    source: item.source || "tavily",
     content: text(item.content || item.raw_content).slice(0, 4500)
   }));
   return JSON.stringify({ answer: research.answer || "", images: research.images || [], results }).slice(0, 48000);
@@ -1038,7 +1039,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         ...websitePages.map((page) => ({
           title: page.title || facts.businessName,
           url: page.url || resolvedWebsite,
-          content: page.content || "",
+          content: `${Array.isArray(page.headings) && page.headings.length ? `Official page headings: ${page.headings.join(" | ")}\n` : ""}${page.content || ""}`,
           source: "official_website_crawl"
         })),
         ...(research.results || [])

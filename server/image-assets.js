@@ -84,6 +84,14 @@ function pageTitle(html) {
   return stripMarkup(html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "").slice(0, 180);
 }
 
+function pageHeadings(html) {
+  return [...html.matchAll(/<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>/gi)]
+    .map((match) => stripMarkup(match[1]).slice(0, 180))
+    .filter(Boolean)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .slice(0, 30);
+}
+
 function imageKind(value) {
   const input = text(value).toLowerCase();
   if (/logo|brandmark|wordmark/.test(input)) return "logo";
@@ -213,6 +221,7 @@ export async function discoverWebsiteEvidence(website, { fetchImpl = fetch, maxP
     pages: pages.map((page) => ({
       title: pageTitle(page.html),
       url: page.url,
+      headings: pageHeadings(page.html),
       content: stripMarkup(page.html).slice(0, 16000)
     })).filter((page) => page.content)
   };

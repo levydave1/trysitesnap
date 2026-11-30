@@ -172,6 +172,7 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
       pages: [{
         title: "Medical Plan Choices",
         url: "https://medicareplanchoices.org/",
+        headings: ["Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"],
         content: "Medical Plan Choices offers Medicare Advantage Plans, Medicare Supplement Plans, Affordable Care Act Plans, and Medicare Part D Plans in Florida."
       }]
     })
@@ -199,6 +200,7 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
   assert.equal(result.resolvedWebsite, "https://medicareplanchoices.org/");
   assert.match(briefInput, /Medicare Supplement Plans/);
+  assert.match(briefInput, /official_website_crawl/);
   assert.deepEqual(result.brief.SERVICES, [
     "Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"
   ]);
