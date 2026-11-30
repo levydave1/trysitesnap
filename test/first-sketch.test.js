@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { config } from "../server/config.js";
 import {
+  enforceManifestImagePlacements,
   repairFirstSketchTest,
   resolveOfficialWebsiteFromResearch,
   runFirstSketch,
@@ -9,6 +10,23 @@ import {
 } from "../server/first-sketch.js";
 
 process.env.LOCAL_TELEGRAM_RELAY_SECRET ||= "test-relay-secret";
+
+test("assigned hero image is enforced after model generation without changing service images", () => {
+  const authentic = "https://lh3.googleusercontent.com/authentic-business-photo=w800-h500-k-no";
+  const stock = "https://images.pexels.com/photos/123/stock.jpeg?auto=compress&h=650&w=940";
+  const html = `<!doctype html><html><body><section id="hero" style="background-image:url('${stock}')"><picture><source srcset="${stock} 1x, ${stock} 2x"><img src="${stock}" srcset="${stock} 2x" data-src="${stock}" alt="Business"></picture></section><section id="services"><img src="${stock}" alt="Service"></section></body></html>`;
+  const result = enforceManifestImagePlacements(html, {
+    hero: { url: authentic, source: "google_business" },
+    services: [{ url: stock, source: "stock" }],
+    stockFallbacks: []
+  });
+  const hero = result.match(/<section id="hero"[\s\S]*?<\/section>/i)?.[0] || "";
+  const services = result.match(/<section id="services"[\s\S]*?<\/section>/i)?.[0] || "";
+  assert.match(hero, new RegExp(authentic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(hero, /pexels\.com/);
+  assert.match(services, /pexels\.com/);
+  assert.doesNotMatch(hero, /\bsrcset="[^"]+\s(?:1x|2x)/i);
+});
 
 function dependencies(overrides = {}) {
   const calls = { updates: [], rawUpdates: [], mail: [], telegram: [], deployments: [] };

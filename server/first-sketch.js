@@ -193,6 +193,45 @@ function serviceTitles(servicesHtml) {
     .filter((title) => !/^(?:services?|what we do|how we help)$/i.test(title));
 }
 
+function heroSectionHtml(html) {
+  return html.match(/<section\b(?=[^>]*\bid\s*=\s*(["'])hero\1)[^>]*>[\s\S]*?<\/section>/i)?.[0]
+    || html.match(/<section\b[^>]*>[\s\S]*?<\/section>/i)?.[0]
+    || "";
+}
+
+function forceImageTagUrl(tag, url) {
+  const escapedUrl = escapeHtml(url);
+  let next = tag
+    .replace(/\s+(?:srcset|data-srcset)\s*=\s*(["'])[\s\S]*?\1/gi, "")
+    .replace(/\s+data-src\s*=\s*(["'])[\s\S]*?\1/gi, ` data-src="${escapedUrl}"`);
+  if (/\s+src\s*=\s*(["'])[\s\S]*?\1/i.test(next)) {
+    return next.replace(/\s+src\s*=\s*(["'])[\s\S]*?\1/i, ` src="${escapedUrl}"`);
+  }
+  return next.replace(/\s*\/?\s*>$/, (ending) => ` src="${escapedUrl}"${ending}`);
+}
+
+export function enforceManifestImagePlacements(rawHtml, manifest) {
+  const heroUrl = text(manifest?.hero?.url);
+  if (!/^https:\/\//i.test(heroUrl)) return rawHtml;
+  const hero = heroSectionHtml(rawHtml);
+  if (!hero) return rawHtml;
+
+  let enforced = hero
+    .replace(/<img\b[^>]*>/gi, (tag) => forceImageTagUrl(tag, heroUrl))
+    .replace(/<source\b[^>]*>/gi, (tag) => {
+      const escapedUrl = escapeHtml(heroUrl);
+      const cleaned = tag.replace(/\s+(?:srcset|data-srcset)\s*=\s*(["'])[\s\S]*?\1/gi, "");
+      return cleaned.replace(/\s*\/?\s*>$/, (ending) => ` srcset="${escapedUrl}"${ending}`);
+    });
+
+  for (const asset of [manifest?.about, ...(manifest?.services || []), ...(manifest?.stockFallbacks || [])]) {
+    const otherUrl = text(asset?.url);
+    if (!otherUrl || otherUrl === heroUrl) continue;
+    enforced = enforced.replaceAll(otherUrl, heroUrl).replaceAll(escapeHtml(otherUrl), escapeHtml(heroUrl));
+  }
+  return rawHtml.replace(hero, enforced);
+}
+
 function generatedQualityIssues(html, manifest, currentYear, verifiedServices = []) {
   const issues = [];
   const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/i)?.[0] || "";
@@ -202,6 +241,14 @@ function generatedQualityIssues(html, manifest, currentYear, verifiedServices = 
   ].map((match) => Number(match[1]));
   if (copyrightYears.some((year) => year !== currentYear)) {
     issues.push(`Footer copyright year must be ${currentYear}`);
+  }
+
+  const requiredHeroUrl = text(manifest?.hero?.url);
+  if (requiredHeroUrl) {
+    const hero = heroSectionHtml(html);
+    if (hero && /<img\b/i.test(hero) && !hero.includes(requiredHeroUrl) && !hero.includes(escapeHtml(requiredHeroUrl))) {
+      issues.push("Hero must use the exact assigned hero image instead of another manifest or stock image");
+    }
   }
 
   const authenticServiceAssets = (manifest?.services || []).filter((asset) => asset?.source !== "stock" && asset?.url);
@@ -1318,6 +1365,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     error.timings = timings;
     throw error;
   }
+  auditedOutput = enforceManifestImagePlacements(auditedOutput, assetManifest);
   let qualityRepairUsed = false;
   let qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear, verifiedServices);
   if (qualityIssues.length) {
@@ -1345,7 +1393,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       const repairedStructureError = htmlStructureError(completedRepair);
       if (repairedStructureError) qualityIssues.push(`Quality repair returned malformed HTML: ${repairedStructureError}`);
       else {
-        auditedOutput = completedRepair;
+        auditedOutput = enforceManifestImagePlacements(completedRepair, assetManifest);
         qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear, verifiedServices);
       }
     } catch (error) {
