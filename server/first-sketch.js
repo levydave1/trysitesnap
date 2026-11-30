@@ -885,7 +885,7 @@ setTimeout(function(){photos.forEach(function(img){if(img.complete&&img.naturalW
 sections.slice(1).forEach(function(x){x.classList.add("sitesnap-reveal")});
 if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sitesnap-visible");io.unobserve(e.target)}})},{threshold:.08});sections.slice(1).forEach(function(x){io.observe(x)})}else{sections.forEach(function(x){x.classList.add("sitesnap-visible")})}
 var heroSection=document.getElementById("hero")||sections[0],hero=heroSection&&heroSection.querySelector("img"),heroMotion=${JSON.stringify(heroMotion)};
-function validHeroPhoto(img){return img.complete&&img.naturalWidth>=900&&img.naturalHeight>=550}
+function validHeroPhoto(img){return img.complete&&img.naturalWidth>=900&&img.naturalHeight>=500&&img.naturalWidth*img.naturalHeight>=450000}
 function rejectHero(reason){
   hero.dataset.sitesnapHeroReady="true";hero.dataset.sitesnapHeroRejected=reason;hero.style.display="none";
   var frame=hero.parentElement;if(frame&&frame!==heroSection){frame.style.display="none";var layout=frame.parentElement;if(layout&&getComputedStyle(layout).display==="grid")layout.style.gridTemplateColumns="minmax(0,1fr)"}

@@ -615,7 +615,7 @@ test("04 deterministically replaces icon placeholders and repairs mobile overflo
   assert.match(html, /naturalWidth>=240/);
   assert.match(html, /heroMotion="mosaic"/);
   assert.match(html, /sitesnap-hero-mosaic-layer/);
-  assert.match(html, /naturalWidth>=900&&img\.naturalHeight>=550/);
+  assert.match(html, /naturalWidth>=900&&img\.naturalHeight>=500&&img\.naturalWidth\*img\.naturalHeight>=450000/);
   assert.match(html, /sitesnapHeroFallback/);
   assert.match(html, /gridTemplateColumns="minmax\(0,1fr\)"/);
   assert.match(html, /sitesnap-hero-tile-in/);
