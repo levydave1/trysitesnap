@@ -172,7 +172,14 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
       pages: [{
         title: "Medical Plan Choices",
         url: "https://medicareplanchoices.org/",
-        headings: ["Medicare Advantage Plans", "Medicare Supplement Plans", "Affordable Care Act Plans", "Medicare Part D Plans"],
+        headings: [
+          "When it comes to Medicare or The Affordable Care Act, YOU HAVE CHOICES.",
+          "CLICK HERE &nbsp; for Medicare - OR- CLICK HERE for The Affordable Care Act",
+          "Medicare Advantage Plans",
+          "Medicare Supplement Plans",
+          "Affordable Care Act Plans",
+          "Medicare Part D Plans"
+        ],
         content: "Medical Plan Choices offers Medicare Advantage Plans, Medicare Supplement Plans, Affordable Care Act Plans, and Medicare Part D Plans in Florida."
       }]
     })

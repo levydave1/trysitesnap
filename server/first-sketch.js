@@ -583,7 +583,7 @@ function groundedServiceNames(brief, facts, research) {
 
 function officialHeadingServices(research) {
   const serviceSignal = /\b(?:plans?|advantage|supplement|part\s+d|affordable\s+care\s+act|services?|repair|installation|replacement|maintenance|cleaning|consultation|treatment|therapy|haircuts?|coloring|styling|detailing|remodeling|landscaping|lawn\s+care)\b/i;
-  const noise = /^(?:home|about(?:\s+us)?|contact(?:\s+us)?|faq|questions?|why\s+choose\s+us|ready\b|welcome\b|our\s+story|get\s+in\s+touch)/i;
+  const noise = /(?:^(?:home|about(?:\s+us)?|contact(?:\s+us)?|faq|questions?|why\s+choose\s+us|ready\b|welcome\b|our\s+story|get\s+in\s+touch|when\s+it\s+comes\b)|\b(?:click\s+here|learn\s+more|read\s+more|get\s+started|you\s+have\s+choices|explore\s+your\s+options|view\s+all)\b|&(?:nbsp|amp);)/i;
   const headings = (research?.results || [])
     .filter((item) => item?.source === "official_website_crawl")
     .flatMap((item) => Array.isArray(item.headings) ? item.headings : [])
