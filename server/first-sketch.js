@@ -479,7 +479,8 @@ function matchedResearchResults(research, facts) {
 const NON_OFFICIAL_WEBSITE_HOSTS = [
   "facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com", "twitter.com",
   "yelp.com", "bbb.org", "yellowpages.com", "mapquest.com", "nextdoor.com", "angi.com", "homeadvisor.com",
-  "thumbtack.com", "tripadvisor.com", "bizprofile.net", "beforeinsuranceusa.com", "usabusinesssearch.com"
+  "thumbtack.com", "tripadvisor.com", "bizprofile.net", "beforeinsuranceusa.com", "usabusinesssearch.com",
+  "sunfirematrix.com", "sunfireinc.com", "healthsherpa.com", "calendly.com", "acuityscheduling.com"
 ];
 
 function canonicalOfficialWebsite(value) {
@@ -496,11 +497,31 @@ function canonicalOfficialWebsite(value) {
 export function resolveOfficialWebsiteFromResearch(facts, research) {
   const supplied = canonicalOfficialWebsite(facts?.website);
   if (supplied) return supplied;
-  for (const result of matchedResearchResults(research, facts || {})) {
+  const business = normalizedPhrase(facts?.businessName);
+  const businessTokens = business.split(" ").filter((token) => token.length >= 4);
+  const phoneDigits = text(facts?.phone).replace(/\D/g, "").slice(-10);
+  const city = normalizedPhrase(facts?.city);
+  const state = normalizedPhrase(facts?.state);
+  const candidates = matchedResearchResults(research, facts || {}).map((result, index) => {
     const candidate = canonicalOfficialWebsite(result?.url);
-    if (candidate) return candidate;
-  }
-  return "";
+    if (!candidate) return null;
+    const title = normalizedPhrase(result?.title);
+    const body = normalizedPhrase(`${result?.title || ""} ${result?.content || result?.raw_content || ""}`);
+    const hostPhrase = normalizedPhrase(safeUrlHost(candidate));
+    const hostCompact = hostPhrase.replace(/\s/g, "");
+    const matchingHostTokens = businessTokens.filter((token) => hostCompact.includes(token));
+    const resultDigits = text(`${result?.title || ""} ${result?.content || result?.raw_content || ""}`).replace(/\D/g, "");
+    let score = Math.max(0, 20 - index);
+    if (title === business) score += 140;
+    else if (title.includes(business)) score += 90;
+    if (businessTokens.length && matchingHostTokens.length === businessTokens.length) score += 120;
+    else score += matchingHostTokens.length * 35;
+    if (phoneDigits.length === 10 && resultDigits.includes(phoneDigits)) score += 35;
+    if (city && body.includes(city)) score += 15;
+    if (state && body.includes(state)) score += 10;
+    return { candidate, score };
+  }).filter(Boolean).sort((left, right) => right.score - left.score);
+  return candidates[0]?.candidate || "";
 }
 
 function businessEvidence(facts, research, websiteCandidates = []) {

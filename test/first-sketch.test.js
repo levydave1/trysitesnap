@@ -138,6 +138,11 @@ test("04 promotes a Tavily result to the official website only when it matches t
   const research = {
     results: [
       {
+        title: "Enroll with Medical Plan Choices",
+        url: "https://www.sunfirematrix.com/app/consumer/ember/?sfagid=16560096",
+        content: "Medical Plan Choices in Largo, FL. Call 813-314-7575 to enroll."
+      },
+      {
         title: "Medical Plan Choices Insurance Agency | BBB",
         url: "https://www.bbb.org/us/fl/largo/profile/example",
         content: "Medical Plan Choices, Largo FL, 813-314-7575"
