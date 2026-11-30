@@ -95,6 +95,7 @@ function pageHeadings(html) {
 function imageKind(value) {
   const input = text(value).toLowerCase();
   if (/logo|brandmark|wordmark/.test(input)) return "logo";
+  if (/testimonial|thank[-_ ]?you|customer[-_ ]?(?:letter|note)|review[-_ ]?(?:letter|image)|certificate|flyer|scanned?[-_ ]?(?:page|document)/.test(input)) return "document";
   if (/storefront|store front|exterior|building|location|office front|shop front/.test(input)) return "storefront";
   if (/team|staff|crew|owner|our people|employee/.test(input)) return "team";
   if (/showroom|interior|inside|salon|restaurant|dining|studio|office|store/.test(input)) return "interior";
@@ -246,7 +247,7 @@ export function buildImageCandidates({ facts = {}, research = {}, stock = {}, we
   const unique = [];
   const seen = new Set();
   for (const candidate of raw) {
-    const sourceUrl = safeRemoteUrl(candidate.url);
+    const sourceUrl = safeRemoteUrl(candidate.url).replace(/^http:/i, "https:");
     if (!sourceUrl || rejectPhotoUrl(sourceUrl, candidate.alt)) continue;
     const url = highResolutionImageUrl(sourceUrl);
     const upgraded = url !== sourceUrl;
@@ -263,9 +264,30 @@ export function buildImageCandidates({ facts = {}, research = {}, stock = {}, we
   return unique.map(normalizeCandidate).filter((candidate) => candidate.kind !== "logo").sort((left, right) => right.heuristicScore - left.heuristicScore).slice(0, 40);
 }
 
-export function visionCandidates(candidates, limit = 8) {
+export function visionCandidates(candidates, limit = 6) {
   const authentic = candidates.filter((candidate) => candidate.source !== "stock");
-  return authentic.slice(0, Math.max(1, Math.min(12, Number(limit) || 8)));
+  const cap = Math.max(1, Math.min(6, Number(limit) || 6));
+  if (authentic.length <= cap) return authentic;
+
+  // Sample across the ranked official set instead of paying to inspect every image
+  // or only inspecting the first gallery cluster. This keeps vision spend bounded
+  // while still reaching later team/work photos on image-heavy sites.
+  const selected = [];
+  const seen = new Set();
+  const stride = authentic.length / cap;
+  for (let index = 0; index < cap; index += 1) {
+    const candidate = authentic[Math.floor(index * stride)];
+    if (!candidate || seen.has(candidate.id)) continue;
+    selected.push(candidate);
+    seen.add(candidate.id);
+  }
+  for (const candidate of authentic) {
+    if (selected.length >= cap) break;
+    if (seen.has(candidate.id)) continue;
+    selected.push(candidate);
+    seen.add(candidate.id);
+  }
+  return selected;
 }
 
 function visionById(vision) {
@@ -282,7 +304,14 @@ function roleScore(candidate, role) {
   const quality = numericScore(vision.qualityScore, 50);
   const businessSpecific = numericScore(vision.businessSpecific, candidate.source === "existing_website" ? 65 : 30);
   const genericPenalty = vision.looksGeneric === true ? 42 : 0;
-  const invalidPenalty = vision.isLogo === true || vision.isScreenshot === true || vision.isMap === true ? 500 : 0;
+  const invalidPenalty = vision.isLogo === true
+    || vision.isScreenshot === true
+    || vision.isMap === true
+    || vision.isDocument === true
+    || vision.isTextHeavy === true
+    || type === "document"
+    ? 500
+    : 0;
   const roleValue = numericScore(vision[`${role}Score`], 45);
   const typeBonus = role === "hero"
     ? ({ storefront: 55, team: 42, service_work: 34, interior: 28, product: 12, unknown: 0 })[type] || 0
@@ -302,6 +331,9 @@ function visionRejectsCandidate(candidate) {
   return vision.isLogo === true
     || vision.isScreenshot === true
     || vision.isMap === true
+    || vision.isDocument === true
+    || vision.isTextHeavy === true
+    || imageType === "document"
     || (Number.isFinite(quality) && quality < 25)
     || (candidate.source !== "stock" && Number.isFinite(businessSpecific) && businessSpecific < 25)
     || (candidate.source !== "stock" && imageType === "generic")
@@ -331,9 +363,10 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
     ...candidate,
     vision: analyses.get(candidate.id) || null,
     visionFailed: failedIds.has(candidate.id),
-    unverifiedResearch: hasVisionRun && candidate.source === "web_research" && !analyses.has(candidate.id)
+    unverifiedResearch: hasVisionRun && candidate.source === "web_research" && !analyses.has(candidate.id),
+    unverifiedAuthentic: hasVisionRun && candidate.source !== "stock" && !analyses.has(candidate.id)
   }));
-  const usable = enriched.filter((candidate) => !candidate.visionFailed && !candidate.unverifiedResearch && !visionRejectsCandidate(candidate) && roleScore(candidate, "hero") > -100);
+  const usable = enriched.filter((candidate) => !candidate.visionFailed && !candidate.unverifiedResearch && !candidate.unverifiedAuthentic && !visionRejectsCandidate(candidate) && roleScore(candidate, "hero") > -100);
   const authentic = usable.filter((candidate) => candidate.source !== "stock");
   const stock = usable.filter((candidate) => candidate.source === "stock");
   const ranked = (items, role) => [...items].sort((left, right) => roleScore(right, role) - roleScore(left, role));
@@ -370,6 +403,7 @@ export function buildImageAssetManifest(candidates, vision = null, { logo = "" }
       visionAnalyzed: analyses.size,
       visionFailed: failedIds.size,
       unverifiedResearchExcluded: enriched.filter((candidate) => candidate.unverifiedResearch).length,
+      unverifiedAuthenticExcluded: enriched.filter((candidate) => candidate.unverifiedAuthentic).length,
       smallHeroExcluded: usable.filter((candidate) => !heroResolutionEligible(candidate)).length
     }
   };

@@ -47,6 +47,19 @@ test("Wix thumbnails are upgraded to the original media asset before ranking", (
   assert.equal(candidates[0].height, null);
 });
 
+test("vision review stays capped at six and samples across an image-heavy official site", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: Array.from({ length: 24 }, (_, index) => ({
+      url: `https://example.com/photo-${String(index + 1).padStart(2, "0")}.jpg`,
+      source: "existing_website",
+      alt: "official business photo"
+    }))
+  });
+  const selected = visionCandidates(candidates, 20);
+  assert.equal(selected.length, 6);
+  assert.deepEqual(selected.map((candidate) => candidate.url), [1, 5, 9, 13, 17, 21].map((number) => `https://example.com/photo-${String(number).padStart(2, "0")}.jpg`));
+});
+
 test("asset manifest makes an authentic storefront the hero and keeps stock as fallback", () => {
   const candidates = buildImageCandidates({
     facts: {
@@ -126,6 +139,41 @@ test("asset manifest rejects a real but visibly unrelated official-site photo", 
   ] });
   assert.equal(manifest.hero.url, "https://example.com/treatment.jpg");
   assert.ok(!JSON.stringify(manifest).includes("couple.jpg"));
+});
+
+test("asset manifest rejects testimonial letters and other text-heavy documents", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: [
+      { url: "http://example.com/agent.jpg", source: "existing_website", alt: "insurance agent" },
+      { url: "https://example.com/thank-you-letter.jpg", source: "existing_website", alt: "client testimonial" }
+    ],
+    stock: { photos: [{ src: { large: "https://images.pexels.com/insurance-consultation.jpg" }, alt: "insurance consultation" }] }
+  });
+  assert.ok(candidates.some((candidate) => candidate.url === "https://example.com/agent.jpg"));
+  const byUrl = new Map(candidates.map((candidate) => [candidate.url, candidate.id]));
+  const manifest = buildImageAssetManifest(candidates, { results: [
+    { id: byUrl.get("https://example.com/agent.jpg"), imageType: "team", businessSpecific: 85, qualityScore: 88, heroScore: 82, aboutScore: 95, serviceScore: 30, description: "Insurance agent in the office" },
+    { id: byUrl.get("https://example.com/thank-you-letter.jpg"), imageType: "document", isDocument: true, isTextHeavy: true, businessSpecific: 90, qualityScore: 85, heroScore: 90, aboutScore: 90, serviceScore: 95, description: "Handwritten customer thank-you letter" }
+  ] });
+  assert.ok(!JSON.stringify(manifest).includes("thank-you-letter"));
+  assert.ok(manifest.services.some((item) => item.source === "stock"));
+});
+
+test("asset manifest excludes official images skipped by a partial vision run", () => {
+  const candidates = buildImageCandidates({
+    websiteCandidates: [
+      { url: "https://example.com/verified-team.jpg", source: "existing_website", alt: "team" },
+      { url: "https://example.com/unreviewed-letter.jpg", source: "existing_website", alt: "testimonial" }
+    ],
+    stock: { photos: [{ src: { large: "https://images.pexels.com/insurance-office.jpg" }, alt: "insurance office" }] }
+  });
+  const team = candidates.find((candidate) => candidate.url.includes("verified-team"));
+  const manifest = buildImageAssetManifest(candidates, { results: [
+    { id: team.id, imageType: "team", businessSpecific: 90, qualityScore: 90, heroScore: 90, aboutScore: 95, serviceScore: 30, description: "Verified business team" }
+  ] });
+  assert.ok(!JSON.stringify(manifest).includes("unreviewed-letter"));
+  assert.ok(manifest.services.some((item) => item.source === "stock"));
+  assert.equal(manifest.counts.unverifiedAuthenticExcluded, 1);
 });
 
 test("official website assets suppress riskier Tavily research images", () => {

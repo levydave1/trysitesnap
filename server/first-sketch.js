@@ -1181,7 +1181,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   }
   const siteFacts = publicFacts(facts, config.firstSketch.testRecipient);
   const imageCandidates = buildImageCandidates({ facts: siteFacts, research, stock, websiteCandidates });
-  const candidatesToAnalyze = visionCandidates(imageCandidates, 8);
+  const candidatesToAnalyze = visionCandidates(imageCandidates, 6);
   let visionProviderFailed = false;
   let vision = { results: [] };
   if (sketchVision && candidatesToAnalyze.length) {

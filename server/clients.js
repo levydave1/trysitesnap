@@ -634,9 +634,9 @@ export function createClaudeVisionClient({ apiKey, model, timeoutMs, attempts = 
       text: `Analyze only what is visibly observable in each image for website placement. Business: ${businessName || "unknown"}. Category: ${category || "unknown"}. Official website: ${website || "unknown"}.
 
 Return strict JSON only with this shape:
-{"results":[{"id":"image_01","imageType":"storefront|team|service_work|interior|product|generic|logo|screenshot|map|unknown","businessSpecific":0,"visibleText":"","containsBusinessName":false,"looksGeneric":false,"isLogo":false,"isScreenshot":false,"isMap":false,"qualityScore":0,"heroScore":0,"aboutScore":0,"serviceScore":0,"description":""}]}
+{"results":[{"id":"image_01","imageType":"storefront|team|service_work|interior|product|document|generic|logo|screenshot|map|unknown","businessSpecific":0,"visibleText":"","containsBusinessName":false,"looksGeneric":false,"isLogo":false,"isScreenshot":false,"isMap":false,"isDocument":false,"isTextHeavy":false,"qualityScore":0,"heroScore":0,"aboutScore":0,"serviceScore":0,"description":""}]}
 
-Use scores from 0 to 100. businessSpecific means visible evidence connects the photo to this business, not merely that the source claims it. A clean storefront, team, real work, recognizable interior or product can score highly. Generic isolated fixtures, anonymous stock-style workers and decorative objects score low for hero. Do not identify people. Include exactly one result for every supplied image ID.`
+Use scores from 0 to 100. businessSpecific means visible evidence connects the photo to this business, not merely that the source claims it. A clean storefront, team, real work, recognizable interior or product can score highly. Set imageType=document, isDocument=true and isTextHeavy=true for testimonials, thank-you letters, reviews, certificates, flyers, forms, screenshots of text, scans, photographed pages or any image whose main subject is written/printed text. These are never suitable as hero, about or service-card photos, so give all three placement scores 0. Generic isolated fixtures, anonymous stock-style workers and decorative objects score low for hero. Do not identify people. Include exactly one result for every supplied image ID.`
     });
     const payload = await retryingJson("claude", "https://api.anthropic.com/v1/messages", {
       method: "POST",
