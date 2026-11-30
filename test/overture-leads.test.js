@@ -78,6 +78,24 @@ test("Overture ingestion stores qualified leads as pending and never as sendable
   assert.equal(writes[0].options.skipConflicts, true);
 });
 
+test("Overture rejects a phone-only listing with no website, social profile or business description", async () => {
+  const writes = [];
+  const sparse = { ...samplePlace, websites: [], socials: [] };
+  const result = await ingestOverturePlaces([sparse], {
+    config,
+    data: {
+      async listRecords() { return []; },
+      async createRecords(tableId, records) { writes.push(...records); return records.map((_, index) => ({ id: `rec${index}` })); }
+    }
+  }, { dns, now: new Date("2026-11-24T08:00:00Z") });
+
+  assert.equal(result.accepted, 0);
+  assert.equal(result.rejectedStored, 1);
+  assert.equal(result.rejectionCounts.INSUFFICIENT_BUSINESS_PROFILE, 1);
+  assert.equal(writes[0]["Lead Decision"], "rejected");
+  assert.equal(writes[0]["Lead Rejection Reason"], "INSUFFICIENT_BUSINESS_PROFILE");
+});
+
 test("businesses without email are retained as candidates for later enrichment", async () => {
   const writes = [];
   const result = await ingestOverturePlaces([{ ...samplePlace, emails: [] }], {

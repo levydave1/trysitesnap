@@ -220,7 +220,9 @@ export function overturePlaceEligibility(place, emailCheck, score, options = {})
   const businessDecision = overtureBusinessEligibility(place);
   if (!businessDecision.eligible) return businessDecision;
   if (!emailCheck.valid) return { eligible: false, reason: emailCheck.reason };
-  if (!place.website && !place.phone && !place.socials.length) return { eligible: false, reason: "INSUFFICIENT_BUSINESS_DATA" };
+  if (!place.website && !place.socials.length && !place.description) {
+    return { eligible: false, reason: "INSUFFICIENT_BUSINESS_PROFILE" };
+  }
   if (score < minimumScore) return { eligible: false, reason: "LOW_SCORE" };
   return { eligible: true, reason: "PENDING_EXTERNAL_VERIFICATION" };
 }

@@ -194,9 +194,9 @@ export function createAirtableClient({ baseId, tableId, accessToken, timeoutMs, 
       } while (offset);
       return options.maxRecords ? records.slice(0, options.maxRecords) : records;
     },
-    async updateRecord(recordId, fields) {
+    async updateRecordInTable(targetTableId, recordId, fields) {
       const response = await fetchImpl(
-        `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(tableId)}/${encodeURIComponent(recordId)}`,
+        `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(targetTableId)}/${encodeURIComponent(recordId)}`,
         {
           method: "PATCH",
           headers: {
@@ -216,6 +216,9 @@ export function createAirtableClient({ baseId, tableId, accessToken, timeoutMs, 
         );
       }
       return payload;
+    },
+    async updateRecord(recordId, fields) {
+      return this.updateRecordInTable(tableId, recordId, fields);
     },
     async createRecord(targetTableId, fields) {
       const response = await fetchImpl(

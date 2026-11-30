@@ -14,6 +14,43 @@ function text(value, fallback = "") {
   return String(value ?? fallback).trim();
 }
 
+function lower(value) {
+  return text(value).toLowerCase();
+}
+
+function normalizedPhrase(value) {
+  return lower(value)
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(?:the|a|an|llc|inc|corp|corporation|company|co)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function safeUrlHost(value) {
+  try {
+    return new URL(text(value)).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function stringList(value) {
+  if (Array.isArray(value)) return value.flatMap(stringList);
+  if (value && typeof value === "object") {
+    return stringList(value.name || value.title || value.service || value.value || "");
+  }
+  const raw = text(value);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed !== raw) return stringList(parsed);
+  } catch {}
+  return raw.split(/[\n,;|]+/).map((item) => text(item)).filter(Boolean);
+}
+
 function stripHtml(value) {
   return text(value).replace(/^```html\s*/i, "").replace(/\s*```$/i, "");
 }
@@ -100,7 +137,23 @@ function compactBodyForAudit(html) {
     .trim();
 }
 
-function generatedQualityIssues(html, manifest, currentYear) {
+function comparableService(value) {
+  return normalizedPhrase(value)
+    .replace(/\b(?:professional|local|service|services)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function serviceTitles(servicesHtml) {
+  const cards = [...servicesHtml.matchAll(/<article\b[^>]*\bdata-sitesnap-service-card(?:\s|=|>)[^>]*>[\s\S]*?<\/article>/gi)]
+    .map((match) => match[0]);
+  return cards
+    .map((card) => card.match(/<h[234]\b[^>]*>([\s\S]*?)<\/h[234]>/i)?.[1] || "")
+    .map((value) => text(value.replace(/<[^>]+>/g, " ")))
+    .filter((title) => !/^(?:services?|what we do|how we help)$/i.test(title));
+}
+
+function generatedQualityIssues(html, manifest, currentYear, verifiedServices = []) {
   const issues = [];
   const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/i)?.[0] || "";
   const copyrightYears = [
@@ -125,9 +178,20 @@ function generatedQualityIssues(html, manifest, currentYear) {
   }
   const articleCount = (services.match(/<article\b/gi) || []).length;
   const markedCardCount = (services.match(/\bdata-sitesnap-service-card(?:\s|=|>)/gi) || []).length;
-  if (articleCount >= 4 || markedCardCount >= 4) {
-    const serviceCount = markedCardCount || articleCount;
-    if (![4, 6].includes(serviceCount)) issues.push(`Services must contain exactly 4 or 6 main service cards, not ${serviceCount}`);
+  const serviceCount = markedCardCount || articleCount;
+  if (verifiedServices.length && serviceCount > 0 && serviceCount !== verifiedServices.length) {
+    issues.push(`Services must contain exactly the ${verifiedServices.length} verified service item(s), not ${serviceCount}`);
+  }
+  if (verifiedServices.length && serviceCount) {
+    const allowed = verifiedServices.map(comparableService).filter(Boolean);
+    const titles = serviceTitles(services);
+    const unsupported = titles.filter((title) => {
+      const normalized = comparableService(title);
+      return normalized && !allowed.some((item) => normalized === item || normalized.includes(item) || item.includes(normalized));
+    });
+    if (unsupported.length) issues.push(`Services contain unsupported titles: ${unsupported.join(", ")}`);
+  }
+  if (articleCount >= 2 || markedCardCount >= 2) {
     if (markedCardCount !== serviceCount) issues.push("Every main service card must include data-sitesnap-service-card");
     const introTag = services.match(/<[^>]+\bdata-sitesnap-services-intro(?:\s|=|>)[^>]*>/i)?.[0] || "";
     const cardsTag = services.match(/<[^>]+\bdata-sitesnap-services-cards(?:\s|=|>)[^>]*>/i)?.[0] || "";
@@ -314,6 +378,8 @@ function rawFacts(fields) {
   return {
     businessName: text(fields["Business Name"]),
     category: text(fields.Category || fields.Type),
+    subtypes: fields.Subtypes || fields["Business Subtypes"] || "",
+    services: fields.Services || fields["Service List"] || "",
     phone: text(fields.Phone),
     website: text(fields.Website),
     address: text(fields.Address || fields["Submitted Address"]),
@@ -325,6 +391,9 @@ function rawFacts(fields) {
     email: text(fields.Email),
     logo: text(fields.Logo || fields["Logo URL"] || fields.logo),
     mainPhoto: text(fields["Main Photo URL"] || fields["Main Photo"]),
+    source: text(fields["Source System"] || fields["Lead Source"]),
+    placeId: text(fields["Place ID"] || fields["Google ID"]),
+    cid: text(fields.CID),
     facebook: text(fields["Company Facebook"]),
     instagram: text(fields["Company Instagram"]),
     linkedin: text(fields["Company LinkedIn"]),
@@ -338,10 +407,105 @@ function rawFacts(fields) {
   };
 }
 
+function directWebsiteLead(facts) {
+  return ["site", "website", "direct_website"].includes(lower(facts.source));
+}
+
+function researchResultMatchesBusiness(item, facts) {
+  const name = normalizedPhrase(facts.businessName);
+  if (!name) return false;
+  const body = normalizedPhrase(`${item?.title || ""} ${item?.content || item?.raw_content || ""}`);
+  if (!body.includes(name)) return false;
+
+  const resultHost = safeUrlHost(item?.url);
+  const knownHosts = [facts.website, facts.facebook, facts.instagram, facts.linkedin, facts.youtube]
+    .map(safeUrlHost)
+    .filter(Boolean);
+  if (resultHost && knownHosts.some((host) => resultHost === host || resultHost.endsWith(`.${host}`))) return true;
+
+  const locationSignals = [facts.city, facts.state, facts.address]
+    .map(normalizedPhrase)
+    .filter((value) => value.length >= 3);
+  if (locationSignals.some((value) => body.includes(value))) return true;
+
+  const phoneDigits = text(facts.phone).replace(/\D/g, "").slice(-10);
+  const resultDigits = text(`${item?.title || ""} ${item?.content || item?.raw_content || ""}`).replace(/\D/g, "");
+  return Boolean(phoneDigits.length === 10 && resultDigits.includes(phoneDigits));
+}
+
+function matchedResearchResults(research, facts) {
+  return (research?.results || []).filter((item) => researchResultMatchesBusiness(item, facts));
+}
+
+function businessEvidence(facts, research, websiteCandidates = []) {
+  if (directWebsiteLead(facts)) return { eligible: true, reason: "DIRECT_WEBSITE_LEAD", matchedResearch: [] };
+
+  const publicProfiles = [facts.facebook, facts.instagram, facts.linkedin, facts.youtube]
+    .map(text)
+    .filter(Boolean);
+  if (publicProfiles.length) return { eligible: true, reason: "PUBLIC_PROFILE", matchedResearch: [] };
+
+  if (facts.website && websiteCandidates.length) {
+    return { eligible: true, reason: "WORKING_WEBSITE", matchedResearch: [] };
+  }
+
+  const structuredProfile = Boolean(
+    (facts.placeId || facts.cid)
+    && (facts.about || facts.mainPhoto || facts.rating || facts.reviews || text(facts.workingHours) || stringList(facts.subtypes).length)
+  );
+  if (structuredProfile) return { eligible: true, reason: "STRUCTURED_BUSINESS_PROFILE", matchedResearch: [] };
+
+  const matchedResearch = matchedResearchResults(research, facts);
+  if (matchedResearch.length) return { eligible: true, reason: "MATCHED_PUBLIC_RESEARCH", matchedResearch };
+
+  return { eligible: false, reason: "INSUFFICIENT_BUSINESS_PROFILE", matchedResearch: [] };
+}
+
+function groundedServiceNames(brief, facts, research) {
+  let parsed;
+  try {
+    parsed = JSON.parse(brief);
+  } catch {
+    parsed = {};
+  }
+
+  const matchedResearch = matchedResearchResults(research, facts);
+  const evidenceParts = [
+    facts.category,
+    ...stringList(facts.subtypes),
+    ...stringList(facts.services),
+    facts.about,
+    ...matchedResearch.flatMap((item) => [item?.title, item?.content || item?.raw_content])
+  ].map(normalizedPhrase).filter(Boolean);
+  const evidence = ` ${evidenceParts.join(" ")} `;
+  const category = text(facts.category);
+  const categoryNormalized = normalizedPhrase(category);
+  const candidates = stringList(parsed.SERVICES);
+  const grounded = [];
+  for (const candidate of candidates) {
+    const normalized = normalizedPhrase(candidate);
+    if (!normalized) continue;
+    const isCategory = categoryNormalized && (normalized.includes(categoryNormalized) || categoryNormalized.includes(normalized));
+    if (!isCategory && !evidence.includes(` ${normalized} `)) continue;
+    if (!grounded.some((item) => normalizedPhrase(item) === normalized)) grounded.push(candidate);
+  }
+  if (!grounded.length && category) grounded.push(category);
+  if (grounded.length === 5) grounded.length = 4;
+  return grounded.slice(0, 6);
+}
+
+function groundBriefJson(brief, facts, research) {
+  const parsed = JSON.parse(brief);
+  const services = groundedServiceNames(brief, facts, research);
+  parsed.SERVICES = services;
+  parsed.SERVICE_DATA_MODE = services.length > 1 ? "verified_list" : "category_only";
+  return JSON.stringify(parsed);
+}
+
 function briefSystem() {
   return `You are a Senior Brand Strategist, Website Brief Writer, and UI Art Director for American local businesses.
 
-Create a strict JSON brief for a modern, high-converting single-page website. VERIFIED_CRM is the source of truth; research is supporting context only. Never invent facts, services, testimonials, ratings, review counts, licenses, guarantees, awards, locations served, business hours, ownership claims, or unsupported outcomes.
+Create a strict JSON brief for a modern, high-converting single-page website. VERIFIED_CRM is the source of truth; research is supporting context only. Never invent facts, services, testimonials, ratings, review counts, licenses, guarantees, awards, locations served, business hours, ownership claims, or unsupported outcomes. SERVICES is a factual closed list: include a service only when its name appears in VERIFIED_CRM or in a research result that clearly names the same business and location. Never expand a broad category such as "Auto detailing service" into plausible sub-services. Use SERVICE_DATA_MODE="category_only" when only the broad category is verified, otherwise use "verified_list".
 
 The design must feel specific to this business rather than a repeated template. Use existing website, logo, social profiles and images as brand cues, not as a layout to copy. Choose exactly one coherent value for every design decision: DESIGN_ARCHETYPE, PALETTE_ID, BACKGROUND_MODE, NEUTRAL_FAMILY, FONT_PAIR, LAYOUT_VARIANT, HERO_STYLE, SECTION_STYLE and IMAGE_TREATMENT. Existing colors and recommended colors are different fields. Make PRIMARY_COLOR, ACCENT_COLOR, BACKGROUND_COLOR, TEXT_COLOR, RECOMMENDED_COLORS, PALETTE_ID, BACKGROUND_MODE, AVOID_COLORS and CLAUDE_DESIGN_INSTRUCTIONS agree with one another.
 
@@ -362,7 +526,7 @@ Select PALETTE_ID first, then make the actual colors match its name. Use preserv
 Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. When two non-stock service assets exist, assign those two authentic assets to the two featured service cards and do not use stock in Services. If stock is truly required, its observed imageType and description must visibly match the exact service card; never use a repair/drain/job-site photo for a retail, showroom, supply or parts service. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
 
 Return strict JSON only, no markdown, using exactly these keys:
-{"BUSINESS_NAME":"","INDUSTRY":"","PHONE":"","ADDRESS":"","CITY_COUNTRY":"","MAP_URL":"","TAGLINE":"","EXISTING_COLORS":[],"RECOMMENDED_COLORS":[],"PRIMARY_COLOR":"","ACCENT_COLOR":"","BACKGROUND_COLOR":"","TEXT_COLOR":"","ABOUT_US":"","SERVICES":[],"TESTIMONIALS":[],"SOCIAL_PROOF_INSTRUCTIONS":"","visual_keywords":"","imagesArray":[],"DESIGN_ARCHETYPE":"","PALETTE_ID":"","BACKGROUND_MODE":"","NEUTRAL_FAMILY":"","FONT_PAIR":"","LAYOUT_VARIANT":"","HERO_STYLE":"","SECTION_STYLE":"","IMAGE_TREATMENT":"","EXISTING_BRAND_CUES":[],"BRAND_CUE_STRENGTH":"","BRAND_COLOR_STRATEGY":"","UPGRADE_STRATEGY":"","INDUSTRY_FIT_REASON":"","AVOID_COLORS":[],"CLAUDE_DESIGN_INSTRUCTIONS":""}`;
+{"BUSINESS_NAME":"","INDUSTRY":"","PHONE":"","ADDRESS":"","CITY_COUNTRY":"","MAP_URL":"","TAGLINE":"","EXISTING_COLORS":[],"RECOMMENDED_COLORS":[],"PRIMARY_COLOR":"","ACCENT_COLOR":"","BACKGROUND_COLOR":"","TEXT_COLOR":"","ABOUT_US":"","SERVICES":[],"SERVICE_DATA_MODE":"category_only","TESTIMONIALS":[],"SOCIAL_PROOF_INSTRUCTIONS":"","visual_keywords":"","imagesArray":[],"DESIGN_ARCHETYPE":"","PALETTE_ID":"","BACKGROUND_MODE":"","NEUTRAL_FAMILY":"","FONT_PAIR":"","LAYOUT_VARIANT":"","HERO_STYLE":"","SECTION_STYLE":"","IMAGE_TREATMENT":"","EXISTING_BRAND_CUES":[],"BRAND_CUE_STRENGTH":"","BRAND_COLOR_STRATEGY":"","UPGRADE_STRATEGY":"","INDUSTRY_FIT_REASON":"","AVOID_COLORS":[],"CLAUDE_DESIGN_INSTRUCTIONS":""}`;
 }
 
 function htmlSystem(currentYear = new Date().getUTCFullYear()) {
@@ -391,7 +555,7 @@ HERO AND COPY
 - Immediately after Hero add a compact factual strip of 3–5 short items, each 2–5 words, with small icon placeholders and no buttons, phones or unsupported claims.
 
 SERVICES — MANDATORY LAYOUT
-- Use exactly 4 or exactly 6 main service cards, never 5. For 4: two featured photo cards plus two compact cards. For 6: two featured photo cards plus four compact cards. Add the literal attribute data-sitesnap-service-card to every one of these main cards. Do not insert CTA cards.
+- SERVICES from WEBSITE_BRIEF is a closed whitelist. Never derive sub-services from INDUSTRY/category and never add a plausible service to fill the design. Render exactly the supplied number of SERVICES. When SERVICE_DATA_MODE is category_only, render exactly one main service card. Otherwise the supplied list will contain 2, 3, 4 or 6 verified items; never render 5. Add the literal attribute data-sitesnap-service-card to every main card. Do not insert CTA or value cards as services.
 - The Services eyebrow, heading and intro copy must be one full-width block above every service-card grid. Wrap that block in one element with the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. Never place the Services intro beside cards, inside the same desktop grid row as cards, or in a narrow grid column. After the intro, use one separate wrapper with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full. Put exactly two featured cards in grid grid-cols-1 md:grid-cols-2, then put all remaining compact cards immediately below in a separate full-width grid grid-cols-2. Do not use absolute positioning, manual row/column starts, masonry, col-span/row-span layout tricks or floating cards in Services. Featured cards must align with each other; compact cards must fill the same content width without orphan columns or large blank areas.
 - Featured service cards use real photos, aspect 4/3, object-cover, short title and short description.
 - Every compact card has exactly this visual structure: row 1 is icon + title on the same horizontal row; row 2 is a short description below the full row. Never put the icon above the title or in a separate left column beside both title and paragraph.
@@ -420,6 +584,7 @@ function fallbackBriefJson(facts) {
     TAGLINE: `Professional ${facts.category || "local"} services you can count on`,
     ABOUT_US: facts.about,
     SERVICES: facts.category ? [facts.category] : ["Professional Services"],
+    SERVICE_DATA_MODE: "category_only",
     TESTIMONIALS: [],
     PRIMARY_COLOR: "#0f766e",
     ACCENT_COLOR: "#0ea5e9",
@@ -447,15 +612,6 @@ function fallbackWebsite(facts, briefJson, assets) {
     description: typeof service === "string" ? "" : text(service?.description || service?.summary || service?.details)
   })).filter((service) => service.title);
   if (!services.length) services.push({ title: facts.category || "Professional Services", description: "" });
-  const safeValueCards = [
-    { title: "Helpful Local Team", description: "Call to discuss what you need and the next practical step." },
-    { title: "Clear Next Steps", description: "Get the information you need before deciding how to proceed." },
-    { title: "Customer-Focused Service", description: "Ask how the available services can fit your situation." }
-  ];
-  for (const valueCard of safeValueCards) {
-    if (services.length >= 4) break;
-    services.push(valueCard);
-  }
   const tagline = text(brief.TAGLINE) || `Professional ${facts.category || "local"} services you can count on`;
   const about = text(brief.ABOUT_US || facts.about) || `${facts.businessName} serves customers in ${[facts.city, facts.state].filter(Boolean).join(", ") || "the local area"}.`;
   const call = phone.digits ? `<a class="button" href="tel:${escapeHtml(phone.digits)}"><i data-lucide="phone"></i><span>Call ${escapeHtml(phone.display)}</span></a>` : "";
@@ -476,7 +632,7 @@ function fallbackWebsite(facts, briefJson, assets) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(facts.businessName)}</title><script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script><style>
 :root{--primary:${primary};--accent:${accent};--bg:${background};--ink:#0f172a;--muted:#475569;--line:#dbe3ea}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.62 Inter,Arial,sans-serif}a{color:inherit}img{display:block;max-width:100%}header>div,section>div,footer>div{width:min(1120px,calc(100% - 40px));margin:auto}.site-header{position:relative;z-index:20;background:#fff;color:var(--ink);border-bottom:1px solid var(--line);box-shadow:0 8px 24px rgba(15,23,42,.08)}.nav{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:20px}.brand{display:flex;min-width:0;align-items:center;gap:13px;font-size:20px;font-weight:900;text-decoration:none}.brand img{width:auto;max-width:180px;height:52px;object-fit:contain;border-radius:0}.brand-text{min-width:0}.brand-text small{display:block;color:var(--muted);font-size:12px;font-weight:700}.header-call{display:inline-flex;min-height:44px;align-items:center;gap:8px;padding:10px 17px;border-radius:999px;background:var(--primary);color:#fff;text-decoration:none;font-weight:900}.header-call svg,.button svg{width:19px;height:19px}.hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(135deg,var(--primary),#082f49);color:#fff}.hero:after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 86% 12%,rgba(255,255,255,.22),transparent 34%),radial-gradient(circle at 8% 90%,rgba(255,255,255,.13),transparent 34%)}.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;align-items:center;gap:52px;padding:70px 0}.eyebrow{text-transform:uppercase;letter-spacing:.13em;font-size:13px;font-weight:900;color:#d9f4ff}.hero h1{font-size:clamp(40px,6vw,72px);line-height:1.03;margin:12px 0 22px}.hero p{font-size:clamp(17px,2vw,20px);max-width:640px;color:#edf6fa}.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:12px 22px;border-radius:999px;background:var(--accent);color:#fff;text-decoration:none;font-weight:900}.button.secondary{background:transparent;border:2px solid currentColor}.hero-photo{overflow:hidden;border-radius:28px;box-shadow:0 28px 70px rgba(0,0,0,.28);aspect-ratio:4/3}.hero-photo img{width:100%;height:100%;object-fit:cover;animation:ssHeroZoom 10s ease-in-out infinite alternate}.feature-strip{background:#fff;border-bottom:1px solid var(--line)}.feature-strip>div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:16px 0}.feature-strip div div{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;font-size:14px;font-weight:850}.feature-strip svg{width:17px;color:var(--accent);flex:0 0 auto}.services{padding:76px 0;background-color:var(--bg);background-image:radial-gradient(color-mix(in srgb,var(--primary) 18%,transparent) 1.2px,transparent 1.2px);background-size:24px 24px}.section-title{max-width:740px;margin-bottom:32px}.section-title h2{font-size:clamp(32px,5vw,50px);line-height:1.08;margin:8px 0}.section-title p{color:var(--muted);font-size:18px}.featured-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-bottom:18px}.featured-service,.compact-service{overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:0 14px 36px rgba(15,23,42,.08)}.featured-photo{overflow:hidden;aspect-ratio:4/3}.featured-photo img{width:100%;height:100%;object-fit:cover}.featured-copy{padding:22px}.service-head,.step-head{display:flex;align-items:center;gap:11px;min-width:0}.service-head h3,.step-head h3{margin:0;font-size:21px;line-height:1.2}.icon-chip,.step-number{display:inline-flex;width:38px;height:38px;flex:0 0 38px;align-items:center;justify-content:center;border-radius:12px;background:color-mix(in srgb,var(--accent) 16%,white);color:var(--primary)}.icon-chip svg{width:20px;height:20px}.featured-copy p,.compact-service p,.step p{margin:12px 0 0;color:var(--muted)}.compact-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.compact-service{padding:20px}.service-highlights{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.service-highlights span{padding:8px 12px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:14px;font-weight:800}.process{padding:76px 0;background:radial-gradient(circle at 100% 0%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 40%),#fff}.process-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.step{padding:23px;border:1px solid var(--line);border-radius:4px 22px 4px 22px;background:rgba(255,255,255,.86)}.step-number{background:var(--primary);color:#fff;font-weight:950}.proof{padding:76px 0;background:linear-gradient(135deg,color-mix(in srgb,var(--primary) 12%,white),color-mix(in srgb,var(--accent) 10%,white))}.proof-panel{display:grid;grid-template-columns:.8fr 1.2fr;gap:36px;align-items:center;padding:32px;border:1px solid rgba(15,23,42,.1);border-radius:26px;background:rgba(255,255,255,.84);box-shadow:0 18px 48px rgba(15,23,42,.1)}.rating-line{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:18px}.rating-line svg{color:var(--accent);fill:currentColor}.rating-line strong{font-size:30px}.proof-points{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.proof-points div{display:flex;align-items:center;gap:10px;padding:14px;border-radius:16px;background:#fff;font-weight:800}.proof-points svg{color:var(--primary)}.about{padding:76px 0;background:#fff}.about-grid,.contact-grid{display:grid;grid-template-columns:1fr 1fr;gap:54px;align-items:center}.about h2,.contact h2{font-size:clamp(32px,5vw,50px);line-height:1.1;margin:8px 0 18px}.fact{border-left:5px solid var(--accent);padding:20px 22px;background:var(--bg);border-radius:0 18px 18px 0}.contact{padding:76px 0;background:linear-gradient(135deg,#e0f2fe,#f8fafc)}.contact iframe{display:block;width:100%;height:390px;border:0;border-radius:24px;box-shadow:0 18px 45px rgba(15,23,42,.14)}footer{background:#062f26;color:#dbe7e2;padding:44px 0}footer h2{color:#fff;margin:0 0 8px}.footer-row{display:flex;justify-content:space-between;gap:30px;align-items:flex-start}.ss-card-hover{transition:transform 350ms ease,box-shadow 350ms ease}.ss-card-hover:hover{transform:translateY(-4px);box-shadow:0 16px 40px rgba(0,0,0,.12)}.ss-img-hover img{transition:transform 500ms ease}.ss-img-hover:hover img{transform:scale(1.04)}.ss-reveal{opacity:1;transform:none}body.ss-motion-ready .ss-reveal{opacity:0;transition:opacity 1100ms cubic-bezier(.22,1,.36,1),transform 1100ms cubic-bezier(.22,1,.36,1);transition-delay:var(--ss-delay,0ms)}body.ss-motion-ready .ss-from-left{transform:translateX(-48px)}body.ss-motion-ready .ss-from-right{transform:translateX(48px)}body.ss-motion-ready .ss-from-bottom{transform:translateY(38px)}body.ss-motion-ready .ss-visible{opacity:1;transform:none}@keyframes ssHeroZoom{from{transform:scale(1)}to{transform:scale(1.055)}}
 @media(max-width:760px){header>div,section>div,footer>div{width:min(100% - 32px,1120px)}.nav{min-height:66px}.brand img{height:44px;max-width:145px}.brand-text small{display:none}.hero-grid,.about-grid,.contact-grid,.proof-panel{grid-template-columns:1fr}.hero-grid{padding:46px 0;gap:28px}.hero h1{font-size:clamp(38px,12vw,52px)}.hero-photo{width:100%;aspect-ratio:4/3}.feature-strip>div{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px 0}.feature-strip div div{justify-content:flex-start}.services,.process,.proof,.about,.contact{padding:48px 0}.section-title{margin-bottom:28px}.featured-grid{grid-template-columns:1fr}.compact-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.compact-service{padding:14px}.compact-service .service-head{gap:8px}.compact-service .icon-chip{width:32px;height:32px;flex-basis:32px}.compact-service .service-head h3{font-size:16px}.compact-service p{font-size:14px;line-height:1.45}.process-grid{grid-template-columns:1fr}.step{padding:18px}.proof-points{grid-template-columns:1fr}.footer-row{flex-direction:column}.contact iframe{height:320px}}@media(max-width:390px){.brand-text span{font-size:17px}.compact-grid{gap:8px}.compact-service{padding:12px}.compact-service .service-head h3{font-size:15px}.compact-service p{font-size:13px}.actions{align-items:stretch}.actions .button{width:100%}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hero-photo img{animation:none!important}.ss-card-hover,.ss-img-hover img,.ss-reveal{transition:none!important}body.ss-motion-ready .ss-reveal{opacity:1!important;transform:none!important}}
-  </style></head><body><header class="site-header"><div class="nav">${logo ? `<a class="brand" href="#top"><img src="${escapeHtml(logo)}" alt="${escapeHtml(facts.businessName)} logo" onerror="this.remove()"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>` : `<a class="brand" href="#top"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>`}${compactCall}</div></header><main id="top"><section class="hero"><div class="hero-grid"><div><div class="eyebrow">${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || facts.category || "Local business")}</div><h1>${escapeHtml(tagline)}</h1><p>${escapeHtml(about)}</p><div class="actions">${call}${email}</div></div>${image ? `<div class="hero-photo"><img src="${escapeHtml(image)}" alt="${escapeHtml(facts.category || facts.businessName)}"></div>` : ""}</div></section><section class="feature-strip"><div>${stripItems}</div></section><section id="services" class="services"><div><div data-sitesnap-services-intro class="section-title w-full col-span-full"><div class="eyebrow" style="color:var(--primary)">Services</div><h2>Practical help for what comes next</h2><p>Explore the services and contact ${escapeHtml(facts.businessName)} for details that match your needs.</p></div><div data-sitesnap-services-cards class="w-full col-span-full">${featuredCards ? `<div class="featured-grid">${featuredCards}</div>` : ""}<div class="compact-grid">${compactCards || services.map((service) => `<article data-sitesnap-service-card class="compact-service ss-card-hover"><div class="service-head"><span class="icon-chip"><i data-lucide="check-circle"></i></span><h3>${escapeHtml(service.title)}</h3></div><p>${escapeHtml(serviceDescription(service))}</p></article>`).join("")}</div><div class="service-highlights">${services.slice(0,4).map((service)=>`<span>${escapeHtml(service.title)}</span>`).join("")}</div></div></div></section><section id="process" class="process"><div><div class="section-title"><div class="eyebrow" style="color:var(--primary)">A simple start</div><h2>From question to next step</h2></div><div class="process-grid"><article class="step ss-reveal ss-from-bottom"><div class="step-head"><span class="step-number">1</span><h3>Get in touch</h3></div><p>Call or email with the service you are interested in.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:100ms"><div class="step-head"><span class="step-number">2</span><h3>Share your needs</h3></div><p>Provide the details that help the team understand your request.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:200ms"><div class="step-head"><span class="step-number">3</span><h3>Choose the next step</h3></div><p>Discuss the available service and how to move forward.</p></article></div></div></section><section id="reviews" class="proof"><div><div class="proof-panel ss-reveal ss-from-bottom"><div><div class="eyebrow" style="color:var(--primary)">Local confidence</div><h2>Clear information before you call</h2>${proofSummary}</div><div class="proof-points"><div><i data-lucide="phone"></i><span>Easy to contact</span></div>${location ? `<div><i data-lucide="map-pin"></i><span>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || "Local location")}</span></div>` : ""}<div><i data-lucide="list-checks"></i><span>Service options</span></div><div><i data-lucide="message-circle"></i><span>Clear next step</span></div></div></div></div></section><section id="about" class="about"><div class="about-grid"><div><div class="eyebrow" style="color:var(--primary)">About</div><h2>${escapeHtml(facts.businessName)}</h2><p>${escapeHtml(about)}</p></div><div class="fact"><strong>${escapeHtml(facts.businessName)}</strong><br>${escapeHtml(location || facts.category || "Local business")}</div></div></section><section id="contact" class="contact"><div class="contact-grid"><div><div class="eyebrow" style="color:var(--primary)">Contact</div><h2>Ready to start a conversation?</h2>${location ? `<p>${escapeHtml(location)}</p>` : ""}<div class="actions">${call}${email}</div></div>${map}</div></section></main><footer><div class="footer-row"><div><h2>${escapeHtml(facts.businessName)}</h2><div>${escapeHtml(facts.category || "Local service")}</div></div><div>${phone.display ? `<a href="tel:${escapeHtml(phone.digits)}">${escapeHtml(phone.display)}</a>` : ""}${facts.email ? `<br><a href="mailto:${escapeHtml(facts.email)}">${escapeHtml(facts.email)}</a>` : ""}</div></div></footer><template id="sitesnap-category-note">The layout balances clear service choices, local trust and mobile-friendly contact for ${escapeHtml(facts.category || "this local business")} customers.</template><script>lucide.createIcons();</script><script>(function(){try{var items=document.querySelectorAll('.ss-reveal');if(!items.length)return;document.body.classList.add('ss-motion-ready');if(!('IntersectionObserver' in window)){items.forEach(function(el){el.classList.add('ss-visible')});return}var observer=new IntersectionObserver(function(entries){entries.forEach(function(entry){if(entry.isIntersecting){entry.target.classList.add('ss-visible');observer.unobserve(entry.target)}})},{threshold:.16,rootMargin:'0px 0px -8% 0px'});items.forEach(function(el){observer.observe(el)})}catch(e){document.querySelectorAll('.ss-reveal').forEach(function(el){el.classList.add('ss-visible')});document.body.classList.remove('ss-motion-ready')}})();</script></body></html>`;
+  </style></head><body><header class="site-header"><div class="nav">${logo ? `<a class="brand" href="#top"><img src="${escapeHtml(logo)}" alt="${escapeHtml(facts.businessName)} logo" onerror="this.remove()"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>` : `<a class="brand" href="#top"><span class="brand-text"><span>${escapeHtml(facts.businessName)}</span>${location ? `<small>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || location)}</small>` : ""}</span></a>`}${compactCall}</div></header><main id="top"><section class="hero"><div class="hero-grid"><div><div class="eyebrow">${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || facts.category || "Local business")}</div><h1>${escapeHtml(tagline)}</h1><p>${escapeHtml(about)}</p><div class="actions">${call}${email}</div></div>${image ? `<div class="hero-photo"><img src="${escapeHtml(image)}" alt="${escapeHtml(facts.category || facts.businessName)}"></div>` : ""}</div></section><section class="feature-strip"><div>${stripItems}</div></section><section id="services" class="services"><div><div data-sitesnap-services-intro class="section-title w-full col-span-full"><div class="eyebrow" style="color:var(--primary)">Services</div><h2>What ${escapeHtml(facts.businessName)} offers</h2><p>Contact the business for details about ${escapeHtml(services[0]?.title || facts.category || "its services")}.</p></div><div data-sitesnap-services-cards class="w-full col-span-full">${featuredCards ? `<div class="featured-grid">${featuredCards}</div>` : ""}${compactCards ? `<div class="compact-grid">${compactCards}</div>` : ""}</div></div></section><section id="process" class="process"><div><div class="section-title"><div class="eyebrow" style="color:var(--primary)">A simple start</div><h2>From question to next step</h2></div><div class="process-grid"><article class="step ss-reveal ss-from-bottom"><div class="step-head"><span class="step-number">1</span><h3>Get in touch</h3></div><p>Call or email with the service you are interested in.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:100ms"><div class="step-head"><span class="step-number">2</span><h3>Share your needs</h3></div><p>Provide the details that help the team understand your request.</p></article><article class="step ss-reveal ss-from-bottom" style="--ss-delay:200ms"><div class="step-head"><span class="step-number">3</span><h3>Choose the next step</h3></div><p>Discuss the available service and how to move forward.</p></article></div></div></section><section id="reviews" class="proof"><div><div class="proof-panel ss-reveal ss-from-bottom"><div><div class="eyebrow" style="color:var(--primary)">Local confidence</div><h2>Clear information before you call</h2>${proofSummary}</div><div class="proof-points"><div><i data-lucide="phone"></i><span>Easy to contact</span></div>${location ? `<div><i data-lucide="map-pin"></i><span>${escapeHtml([facts.city, facts.state].filter(Boolean).join(", ") || "Local location")}</span></div>` : ""}<div><i data-lucide="list-checks"></i><span>Service information</span></div><div><i data-lucide="message-circle"></i><span>Clear next step</span></div></div></div></div></section><section id="about" class="about"><div class="about-grid"><div><div class="eyebrow" style="color:var(--primary)">About</div><h2>${escapeHtml(facts.businessName)}</h2><p>${escapeHtml(about)}</p></div><div class="fact"><strong>${escapeHtml(facts.businessName)}</strong><br>${escapeHtml(location || facts.category || "Local business")}</div></div></section><section id="contact" class="contact"><div class="contact-grid"><div><div class="eyebrow" style="color:var(--primary)">Contact</div><h2>Ready to start a conversation?</h2>${location ? `<p>${escapeHtml(location)}</p>` : ""}<div class="actions">${call}${email}</div></div>${map}</div></section></main><footer><div class="footer-row"><div><h2>${escapeHtml(facts.businessName)}</h2><div>${escapeHtml(facts.category || "Local service")}</div></div><div>${phone.display ? `<a href="tel:${escapeHtml(phone.digits)}">${escapeHtml(phone.display)}</a>` : ""}${facts.email ? `<br><a href="mailto:${escapeHtml(facts.email)}">${escapeHtml(facts.email)}</a>` : ""}</div></div></footer><template id="sitesnap-category-note">The layout uses only the verified business category, contact details and location supplied for ${escapeHtml(facts.businessName)}.</template><script>lucide.createIcons();</script><script>(function(){try{var items=document.querySelectorAll('.ss-reveal');if(!items.length)return;document.body.classList.add('ss-motion-ready');if(!('IntersectionObserver' in window)){items.forEach(function(el){el.classList.add('ss-visible')});return}var observer=new IntersectionObserver(function(entries){entries.forEach(function(entry){if(entry.isIntersecting){entry.target.classList.add('ss-visible');observer.unobserve(entry.target)}})},{threshold:.16,rootMargin:'0px 0px -8% 0px'});items.forEach(function(el){observer.observe(el)})}catch(e){document.querySelectorAll('.ss-reveal').forEach(function(el){el.classList.add('ss-visible')});document.body.classList.remove('ss-motion-ready')}})();</script></body></html>`;
 }
 
 function auditSystem(currentYear = new Date().getUTCFullYear()) {
@@ -488,7 +644,7 @@ Repair structure, unclosed tags/quotes, invalid links, contrast, accessibility a
 
 Use a valid logo in the header only, object-contain, uncropped and non-circular. Header must be a separate readable surface; mobile header shows Call/icon rather than the full number. Hero must keep a visible mobile foreground photo card with a 4:3 crop. Tap targets are at least 44px.
 
-SERVICES DESKTOP AND MOBILE QA IS MANDATORY: preserve exactly 4 or exactly 6 services, never 5, and add the literal attribute data-sitesnap-service-card to each main service card. The Services eyebrow, heading and intro must be a full-width block above all service-card grids, never beside cards or in a narrow grid column; its wrapper must have the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. After it, use one separate wrapper with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full: exactly two aligned featured photo cards in one column on mobile and two columns from md upward, followed immediately by a separate full-width compact grid with two cards per row on every viewport. Remove manual row/column starts, spans, masonry, absolute positioning, floating cards, orphan columns and large blank areas. For every compact service card, row 1 must be icon + title on the same horizontal row and row 2 the description below the whole row, with short text-sm descriptions and no tall empty spacing. Process has exactly three steps and uses the same number/icon + title row rule on mobile while remaining visually distinct from Services. Testimonials use native horizontal swipe on mobile and desktop grid when real testimonials exist; add visible accessible left/right mobile controls with lightweight JavaScript and hide them on desktop.
+SERVICES DESKTOP AND MOBILE QA IS MANDATORY: WEBSITE_BRIEF.SERVICES is a closed factual whitelist. Preserve exactly its supplied count and names; never derive sub-services from the industry and never add plausible services to fill a grid. When SERVICE_DATA_MODE is category_only, keep exactly one main service card. Otherwise keep the supplied 2, 3, 4 or 6 verified services, never 5, and add the literal attribute data-sitesnap-service-card to each main service card. The Services eyebrow, heading and intro must be a full-width block above all service-card grids, never beside cards or in a narrow grid column; its wrapper must have the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. After it, use one separate wrapper with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full. Use up to two aligned featured photo cards in one column on mobile and two columns from md upward, followed immediately by a separate full-width compact grid with two cards per row on every viewport. Remove manual row/column starts, spans, masonry, absolute positioning, floating cards, orphan columns and large blank areas. For every compact service card, row 1 must be icon + title on the same horizontal row and row 2 the description below the whole row, with short text-sm descriptions and no tall empty spacing. Process has exactly three steps and uses the same number/icon + title row rule on mobile while remaining visually distinct from Services. Testimonials use native horizontal swipe on mobile and desktop grid when real testimonials exist; add visible accessible left/right mobile controls with lightweight JavaScript and hide them on desktop.
 
 Replace every [ICON_*] placeholder with an appropriate Lucide <i data-lucide="…"> icon. Add the Lucide CDN once and lucide.createIcons() once. Remove empty icon circles.
 
@@ -498,15 +654,15 @@ Use exact source testimonials/ratings only. Prefer one star icon beside the exac
 
 Add the SiteSnap motion system once as progressive enhancement for card/image hover 300–500ms and scroll reveals 900–1400ms for featured services, compact services and at least one other section. Leave the Hero photo unanimated because SiteSnap injects one deterministic Hero effect after QA. Content must remain visible if JS fails; add body.ss-motion-ready only inside guarded JS, support prefers-reduced-motion, and avoid duplicate CSS/JS. Do not add the SiteSnap floating button, modal, final banner, tracker or wrapper comments; those are injected later.
 
-Final verification: count the actual main service cards after repair and keep exactly 4 or exactly 6 (never 5, 7 or a CTA disguised as a service); Services intro is full-width above the cards; featured and compact grids span the same container without blank columns on desktop or mobile; all required sections survive; compact service and process mobile rows are correct; no form or old-site links remain; the only map is inside #contact beside the details on desktop and below them on mobile; logo/images/phones are valid; FAQ JSON-LD and category note appear once; motion is fail-safe; HTML is complete.`;
+Final verification: count the actual main service cards after repair and make the count and titles match the closed WEBSITE_BRIEF.SERVICES whitelist exactly (category_only means one card; verified_list means the supplied 2, 3, 4 or 6 cards; never 5, 7 or a CTA disguised as a service); Services intro is full-width above the cards; featured and compact grids span the same container without blank columns on desktop or mobile; all required sections survive; compact service and process mobile rows are correct; no form or old-site links remain; the only map is inside #contact beside the details on desktop and below them on mobile; logo/images/phones are valid; FAQ JSON-LD and category note appear once; motion is fail-safe; HTML is complete.`;
 }
 
 function bodyAuditSystem(currentYear = new Date().getUTCFullYear()) {
   return `You are a senior HTML QA engineer. Repair only the supplied <body> while preserving its design, copy tone, section order, classes and valid business photos. Return exactly one complete <body ...>...</body> element with no markdown or explanation.
 
-Use VERIFIED_FACTS as the factual limit. Remove unsupported claims, testimonials, people, awards, licenses, hours and locations. Remove forms and links to the old website. Keep only images supplied by IMAGE_ASSET_MANIFEST. Do not repeat the hero/about image inside service cards. When the manifest contains at least two non-stock service assets, use those authentic assets for the two featured service cards and remove all stock from Services. If fewer than two exist, stock may fill only the missing featured slot and only when its observed imageType and description visibly match that exact service; never use repair/drain/job-site imagery for a retail, showroom, supply or parts card. Keep Header, Hero, Services, exactly-three-step Process, Trust/Social Proof, Contact and Footer. Keep exactly 4 or 6 main services.
+Use VERIFIED_FACTS as the factual limit. WEBSITE_BRIEF.SERVICES is a closed factual whitelist: remove every service not present there and never derive sub-services from the category. Remove unsupported claims, testimonials, people, awards, licenses, hours and locations. Remove forms and links to the old website. Keep only images supplied by IMAGE_ASSET_MANIFEST. Do not repeat the hero/about image inside service cards. When the manifest contains at least two non-stock service assets, use those authentic assets for the two featured service cards and remove all stock from Services. If fewer than two exist, stock may fill only the missing featured slot and only when its observed imageType and description visibly match that exact service; never use repair/drain/job-site imagery for a retail, showroom, supply or parts card. Keep Header, Hero, Services, exactly-three-step Process, Trust/Social Proof, Contact and Footer.
 
-SERVICES LAYOUT REPAIR IS REQUIRED ON DESKTOP AND MOBILE. Keep exactly 4 or exactly 6 main service cards, never 5, and add the literal attribute data-sitesnap-service-card to every one. Put the Services eyebrow, heading and intro in one full-width block above every service-card grid; never leave that intro beside cards or inside a narrow grid column. Its wrapper must have the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. Use one separate cards wrapper immediately below it with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full. Put exactly two featured photo cards in one column on mobile and two columns from md upward. Put all remaining compact cards immediately below in a separate full-width two-column grid on every viewport. Remove manual grid starts, row/column spans, masonry, absolute positioning, floating cards, orphan columns and large blank areas. Each compact card uses icon + title in one row and a short description below the whole row. Process cards stay visually distinct and mobile-safe.
+SERVICES LAYOUT REPAIR IS REQUIRED ON DESKTOP AND MOBILE. Match the WEBSITE_BRIEF.SERVICES count and titles exactly: one card for category_only, otherwise the supplied 2, 3, 4 or 6 verified cards, never 5. Add the literal attribute data-sitesnap-service-card to every one. Put the Services eyebrow, heading and intro in one full-width block above every service-card grid; never leave that intro beside cards or inside a narrow grid column. Its wrapper must have the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. Use one separate cards wrapper immediately below it with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full. Put up to two featured photo cards in one column on mobile and two columns from md upward. Put all remaining compact cards immediately below in a separate full-width two-column grid on every viewport. Remove manual grid starts, row/column spans, masonry, absolute positioning, floating cards, orphan columns and large blank areas. Each compact card uses icon + title in one row and a short description below the whole row. Process cards stay visually distinct and mobile-safe.
 
 CONTACT MAP REPAIR IS REQUIRED. When VERIFIED_FACTS.address exists, #contact must contain exactly one real Google Maps iframe wrapped in [data-sitesnap-map], using https://www.google.com/maps?q=URL_ENCODED_ADDRESS&output=embed. Contact is one column on mobile and two balanced columns from md upward, with contact details first and map second. Give the map h-72 mobile and h-96 desktop, full width, loading="lazy", a descriptive title, referrerpolicy="no-referrer-when-downgrade", rounded corners and border-0. Remove empty placeholders, duplicate maps, every separate Location/Map section, and any map after Contact or Footer. If no verified address exists, remove the map and its empty column.
 
@@ -612,6 +768,7 @@ function startHeroMotion(){
 if(hero){if(hero.complete)startHeroMotion();else{hero.addEventListener("load",startHeroMotion,{once:true});hero.addEventListener("error",function(){hero.dataset.sitesnapHeroRejected="load-error"},{once:true})}}
 })();</script>`;
   const block = `<style data-sitesnap-preview>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
 html,body{max-width:100%;overflow-x:hidden}
 .sitesnap-brand-logo{object-fit:contain!important;border-radius:8px!important;background:rgba(255,255,255,.96)!important;padding:4px!important;filter:drop-shadow(0 1px 2px rgba(15,23,42,.2))}
 .sitesnap-brand-header{background:#f8fafc!important;color:#0f172a!important;border-bottom:1px solid #cbd5e1!important;box-shadow:0 8px 24px rgba(15,23,42,.12)!important}
@@ -625,7 +782,7 @@ footer:not([data-sitesnap-footer]){background:#062f26!important;color:#f8fafc!im
 .sitesnap-preview-cta{position:fixed;right:20px;bottom:20px;z-index:9999;min-height:44px;border:0;background:#0070f3;color:#fff;border-radius:999px;padding:12px 20px;font:800 14px/1.2 Inter,system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.28);cursor:pointer}
 .sitesnap-design-notes-overlay{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.72)}
 .sitesnap-design-notes-overlay[data-open="true"]{display:flex}.sitesnap-design-notes-card{position:relative;width:min(620px,100%);max-height:85vh;overflow:auto;border-radius:24px;background:#fff;padding:32px;color:#0f172a;box-shadow:0 25px 70px rgba(0,0,0,.35);font:500 16px/1.65 Inter,system-ui,sans-serif}.sitesnap-design-notes-close{position:absolute;right:14px;top:10px;border:0;background:transparent;font-size:28px;cursor:pointer;min-width:44px;min-height:44px}
-#finalize-section{clear:both;padding:70px 20px;border-top:5px solid #facc15;background:#0070f3;text-align:center;font-family:Inter,system-ui,sans-serif}#finalize-section h2{margin:0 0 18px;color:#facc15;font-size:clamp(32px,6vw,48px);font-weight:900}#finalize-section p{max-width:800px;margin:0 auto 30px;color:#fff;font-size:18px;line-height:1.65}#finalize-section a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border-radius:999px;background:#facc15;color:#0754b8;padding:14px 28px;text-decoration:none;font-weight:900}
+#finalize-section,#finalize-section *{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important}#finalize-section{clear:both;padding:70px 20px;border-top:5px solid #facc15;background:#0070f3;text-align:center}#finalize-section h2{margin:0 0 18px;color:#facc15;font-size:clamp(32px,6vw,48px);font-weight:900;line-height:1.08;letter-spacing:-.035em}#finalize-section p{max-width:800px;margin:0 auto 30px;color:#fff;font-size:18px;line-height:1.65}#finalize-section a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border-radius:999px;background:#facc15;color:#0754b8;padding:14px 28px;text-decoration:none;font-weight:900}
 .sitesnap-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s ease,transform .9s ease}.sitesnap-reveal.sitesnap-visible{opacity:1;transform:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-drift{animation:sitesnap-hero-drift 13s ease-in-out infinite alternate!important;will-change:transform}.sitesnap-hero-stage{position:relative!important;overflow:hidden!important}.sitesnap-hero-stage>.sitesnap-hero-image{transition:filter .85s ease,transform .85s ease}.sitesnap-hero-stage.sitesnap-mosaic-running>.sitesnap-hero-image{filter:blur(7px);transform:scale(1.025)}.sitesnap-hero-mosaic-layer{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;transition:opacity .45s ease}.sitesnap-hero-tile{position:absolute;overflow:hidden;opacity:0;transform:translate3d(var(--sitesnap-tile-x),var(--sitesnap-tile-y),0) scale(.985)}.sitesnap-hero-tile img{position:absolute;width:400%;height:300%;max-width:none;object-fit:cover}.sitesnap-mosaic-visible .sitesnap-hero-tile{animation:sitesnap-hero-tile-in .62s cubic-bezier(.22,1,.36,1) var(--sitesnap-tile-delay) forwards}.sitesnap-mosaic-finished{opacity:0}.sitesnap-mosaic-complete>.sitesnap-hero-image{filter:none;transform:none}@keyframes sitesnap-hero-drift{from{transform:scale(1.025) translate3d(-.7%,0,0)}to{transform:scale(1.055) translate3d(.7%,0,0)}}@keyframes sitesnap-hero-tile-in{to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 @media(max-width:480px){.sitesnap-preview-cta{right:16px;bottom:16px;width:50px;height:50px;min-height:50px;padding:0;font-size:0}.sitesnap-preview-cta:before{content:"💡";font-size:21px;line-height:1}.sitesnap-design-notes-card{padding:28px 22px}#finalize-section{padding:56px 18px}}
 @media(prefers-reduced-motion:reduce){.sitesnap-reveal{opacity:1;transform:none;transition:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-mosaic-layer{display:none!important}.sitesnap-hero-stage>.sitesnap-hero-image{filter:none!important;transform:none!important;transition:none!important}}
@@ -777,6 +934,43 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
   const websiteCandidates = websiteResult.status === "fulfilled" ? websiteResult.value : [];
   const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected";
+  const evidence = businessEvidence(facts, research, websiteCandidates);
+  if (!evidence.eligible) {
+    const rejectedAt = new Date().toISOString();
+    if (!options.testMode) {
+      if (typeof airtable.updateRecordInTable === "function") {
+        await airtable.updateRecordInTable(config.airtable.rawOutscraperTableId, businessId, {
+          "Lead Decision": "rejected",
+          "Lead Decision Reason": evidence.reason,
+          "Lead Rejection Reason": evidence.reason,
+          "Lead Status": "rejected",
+          "Last Processed At": rejectedAt
+        });
+      }
+      await airtable.updateRecord(id, {
+        "Generation Status": "Disqualified - Missing Business Profile",
+        "Sketch Delivery Status": "rejected"
+      });
+    }
+    return {
+      success: true,
+      disqualified: true,
+      reason: evidence.reason,
+      testMode: Boolean(options.testMode),
+      recordId: id,
+      rawRecordId: businessId,
+      businessName: facts.businessName,
+      recipient: null,
+      emailSkipped: true,
+      emailRedirected: false,
+      draftUrl: null,
+      deploymentId: null,
+      researchFallbackUsed,
+      airtableUpdated: !options.testMode,
+      notificationSent: false,
+      timings
+    };
+  }
   const imageCandidates = buildImageCandidates({ facts: siteFacts, research, stock, websiteCandidates });
   const candidatesToAnalyze = visionCandidates(imageCandidates, 8);
   let visionProviderFailed = false;
@@ -808,6 +1002,8 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     briefFallbackUsed = true;
     brief = fallbackBriefJson(siteFacts);
   }
+  brief = groundBriefJson(brief, siteFacts, research);
+  const verifiedServices = JSON.parse(brief).SERVICES || [];
   let htmlProviderFailed = false;
   let htmlProviderError = null;
   let claudeOutput = "";
@@ -859,7 +1055,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       const auditedRawOutput = stripHtml(await runStage("html_audit", timings, () => sketchAudit.generate({
         system: bodyOnlyAudit ? bodyAuditSystem(currentYear) : auditSystem(currentYear),
         user: bodyOnlyAudit
-          ? `CLAUDE_BODY:\n${auditInput}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nRepair the body minimally and return it through </body>.`
+          ? `CLAUDE_BODY:\n${auditInput}\n\nWEBSITE_BRIEF:\n${brief}\n\nVERIFIED_FACTS:\n${JSON.stringify(auditFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nRepair the body minimally and return it through </body>.`
           : `CLAUDE_HTML:\n${claudeOutput}\n\nORIGINAL_JSON / WEBSITE_BRIEF:\n${brief}\n\nVERIFIED_CRM:\n${JSON.stringify(siteFacts)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nPerform the full minimal QA pass. Preserve the assigned authentic image roles. The source structure status is: ${structureError || "complete"}. Preserve the design, repair every listed desktop/mobile requirement, and return the complete final HTML through </html>.`,
         maxTokens: 24000,
         temperature: 0.1
@@ -914,7 +1110,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     throw error;
   }
   let qualityRepairUsed = false;
-  let qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear);
+  let qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear, verifiedServices);
   if (qualityIssues.length) {
     qualityRepairUsed = true;
     try {
@@ -929,7 +1125,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
           address: siteFacts.address,
           rating: siteFacts.rating,
           reviews: siteFacts.reviews
-        })}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nQUALITY_ISSUES_TO_FIX:\n${qualityIssues.map((issue) => `- ${issue}`).join("\n")}\n\nRepair only these issues, preserve the design and return the complete ${bodyOnlyRepair ? "body through </body>" : "document through </html>"}.`,
+        })}\n\nVERIFIED_SERVICES_CLOSED_LIST:\n${JSON.stringify(verifiedServices)}\n\nIMAGE_ASSET_MANIFEST:\n${JSON.stringify(assetManifest)}\n\nQUALITY_ISSUES_TO_FIX:\n${qualityIssues.map((issue) => `- ${issue}`).join("\n")}\n\nRepair only these issues, preserve the design and return the complete ${bodyOnlyRepair ? "body through </body>" : "document through </html>"}.`,
         maxTokens: 24000,
         temperature: 0.1
       })));
@@ -941,7 +1137,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       if (repairedStructureError) qualityIssues.push(`Quality repair returned malformed HTML: ${repairedStructureError}`);
       else {
         auditedOutput = completedRepair;
-        qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear);
+        qualityIssues = generatedQualityIssues(auditedOutput, assetManifest, currentYear, verifiedServices);
       }
     } catch (error) {
       qualityIssues.push(`Quality repair failed: ${text(error?.upstreamDetails || error?.message, "unknown provider error").slice(0, 220)}`);
@@ -1131,7 +1327,7 @@ export async function runFirstSketchQueue(dependencies, options = {}) {
     const fields = record.fields || {};
     if (Date.parse(record.createdTime) <= Date.parse(cutover)) return false;
     if (!recordIdPattern.test(text(fields["Business ID"]))) return false;
-    if (text(fields["Sketch Delivery Status"]).toLowerCase() === "sent") return false;
+    if (["sent", "rejected", "disqualified", "blocked"].includes(text(fields["Sketch Delivery Status"]).toLowerCase())) return false;
     return true;
   });
   if (!candidate) return { success: true, processed: 0 };
@@ -1152,6 +1348,9 @@ export async function runFirstSketchQueue(dependencies, options = {}) {
     throw error;
   }
   const generated = await runFirstSketch(candidate.id, dependencies, { skipEmail: true });
+  if (generated.disqualified) {
+    return { processed: 1, deliveryChannel: "instantly_reply", ...generated };
+  }
   const draftUrl = text(generated.draftUrl || fields["Draft Site URL"]);
   if (!draftUrl) throw new Error("Sketch generation did not return a draft URL");
   const email = sketchEmail({

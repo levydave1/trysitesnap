@@ -6,7 +6,7 @@ import { repairFirstSketchTest, runFirstSketch, verifyTestOpenToken } from "../s
 process.env.LOCAL_TELEGRAM_RELAY_SECRET ||= "test-relay-secret";
 
 function dependencies(overrides = {}) {
-  const calls = { updates: [], mail: [], telegram: [], deployments: [] };
+  const calls = { updates: [], rawUpdates: [], mail: [], telegram: [], deployments: [] };
   return {
     calls,
     config,
@@ -22,6 +22,7 @@ function dependencies(overrides = {}) {
           "Booking Appointment Link": "https://calendly.com/acme-roofing"
         } };
       },
+      async updateRecordInTable(tableId, id, fields) { calls.rawUpdates.push({ tableId, id, fields }); },
       async updateRecord(id, fields) { calls.updates.push({ id, fields }); }
     },
     tavily: { async search() { return { answer: "Local roofer", images: ["https://example.com/roof.jpg"], results: [] }; } },
@@ -67,6 +68,8 @@ test("04 test mode deploys and emails only the approved inbox without Airtable w
   assert.doesNotMatch(deps.calls.deployments[0], /<form\b/i);
   assert.match(deps.calls.deployments[0], /Why this sketch/);
   assert.match(deps.calls.deployments[0], /id="finalize-section"/);
+  assert.match(deps.calls.deployments[0], /family=Inter:wght@400;600;700;800;900/);
+  assert.match(deps.calls.deployments[0], /#finalize-section,#finalize-section \*\{font-family:'Inter'[^}]+!important/);
   assert.match(deps.calls.deployments[0], /sitesnap-pattern-dots/);
   assert.match(deps.calls.deployments[0], /tel:2125550199/);
   assert.doesNotMatch(deps.calls.deployments[0], /tel:\+1/);
@@ -106,6 +109,40 @@ test("04 local-only test returns HTML without deploying, emailing or writing rec
   assert.equal(deps.calls.mail.length, 0);
 });
 
+test("04 allows a direct website lead without a separate public profile", async () => {
+  const deps = dependencies();
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "New Local Studio", Category: "Photography studio", Phone: "2125550199",
+    Address: "1 Main St", City: "New York", State: "NY", Email: "owner@example.com", "Source System": "site"
+  } });
+  deps.tavily.search = async () => ({ answer: "", images: [], results: [] });
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.equal(result.disqualified, undefined);
+  assert.equal(deps.calls.deployments.length, 1);
+  assert.equal(deps.calls.mail.length, 1);
+});
+
+test("04 disqualifies a sourced lead with no usable business profile before AI, deploy or email", async () => {
+  const deps = dependencies();
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Bare Listing", Category: "Auto detailing service", Phone: "2125550199",
+    Address: "1 Main St", City: "New York", State: "NY", Email: "owner@example.com", "Source System": "overture"
+  } });
+  deps.tavily.search = async () => ({ answer: "", images: [], results: [] });
+  let briefCalls = 0;
+  deps.sketchBrief.generate = async () => { briefCalls += 1; return "{}"; };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps);
+  assert.equal(result.disqualified, true);
+  assert.equal(result.reason, "INSUFFICIENT_BUSINESS_PROFILE");
+  assert.equal(result.emailSkipped, true);
+  assert.equal(briefCalls, 0);
+  assert.equal(deps.calls.deployments.length, 0);
+  assert.equal(deps.calls.mail.length, 0);
+  assert.equal(deps.calls.rawUpdates[0].fields["Lead Decision"], "rejected");
+  assert.equal(deps.calls.rawUpdates[0].fields["Lead Rejection Reason"], "INSUFFICIENT_BUSINESS_PROFILE");
+  assert.equal(deps.calls.updates[0].fields["Sketch Delivery Status"], "rejected");
+});
+
 test("04 stock search is industry-specific and does not use the city as visual subject", async () => {
   const deps = dependencies({ mail: null, vercelDelivery: null });
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
@@ -122,7 +159,7 @@ test("04 never publishes the internal test recipient as business contact data", 
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
     "Business Name": "Acme Roofing", Category: "Roofing", Phone: "+1 (212) 555-0199",
-    Address: "1 Main St", City: "New York", State: "NY", Email: "levy.dave.1@gmail.com"
+    Address: "1 Main St", City: "New York", State: "NY", Email: "levy.dave.1@gmail.com", "Source System": "site"
   } });
   deps.sketchHtml.generate = async () => '<!doctype html><html><head></head><body><img alt="Acme logo" class="w-9 h-9 rounded-full object-cover"><a href="mailto:levy.dave.1@gmail.com">levy.dave.1@gmail.com</a><template id="sitesnap-category-note">Built for roof customers.</template></body></html>';
   deps.sketchAudit.generate = deps.sketchHtml.generate;
@@ -253,9 +290,10 @@ test("04 deploys a complete deterministic fallback when the repair remains trunc
   assert.ok(result.auditHtmlLength > 0);
   assert.match(deps.calls.deployments[0], /<!doctype html>/i);
   assert.match(deps.calls.deployments[0], /google\.com\/maps/);
-  assert.match(deps.calls.deployments[0], /https:\/\/images\.example\/roof\.jpg/);
+  assert.match(deps.calls.deployments[0], /https:\/\/(?:images\.)?example\.com\/roof\.jpg/);
   assert.doesNotMatch(deps.calls.deployments[0], /<form\b/i);
-  assert.match(deps.calls.deployments[0], /class="compact-grid"/);
+  assert.match(deps.calls.deployments[0], /data-sitesnap-service-card/);
+  assert.doesNotMatch(deps.calls.deployments[0], /Helpful Local Team|Customer-Focused Service/);
   assert.match(deps.calls.deployments[0], /class="service-head"/);
   assert.match(deps.calls.deployments[0], /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(deps.calls.deployments[0], /class="step-head"/);
@@ -294,13 +332,14 @@ test("04 preserves the Make service/mobile rules and gives both generation stage
   assert.match(prompts.html.system, /data-sitesnap-services-intro/);
   assert.match(prompts.html.system, /data-sitesnap-services-cards/);
   assert.match(prompts.html.system, /data-sitesnap-service-card/);
-  assert.match(prompts.html.system, /never 5/i);
+  assert.match(prompts.html.system, /never (?:render )?5/i);
   assert.match(prompts.audit.system, /SERVICES DESKTOP AND MOBILE QA IS MANDATORY/);
   assert.match(prompts.audit.system, /two cards per row on every viewport/i);
   assert.match(prompts.audit.system, /Remove any separate Location\/Map section/i);
   assert.match(prompts.audit.system, /only map is inside #contact/i);
   assert.match(prompts.audit.system, /accessible left\/right mobile controls/i);
-  assert.match(prompts.audit.system, /exactly 4 or exactly 6/i);
+  assert.match(prompts.audit.system, /closed factual whitelist/i);
+  assert.match(prompts.audit.system, /category_only.*exactly one main service card/i);
   assert.match(prompts.audit.system, /remove all stock from Services/i);
   assert.match(prompts.audit.system, /inline-flex flex-row flex-nowrap/i);
   assert.match(prompts.audit.system, new RegExp(`must be ${new Date().getUTCFullYear()}`, "i"));
@@ -331,7 +370,14 @@ test("04 repairs a stale footer year with the simple audit model before deployme
 
 test("04 repairs a five-card side-by-side Services layout before deployment", async () => {
   const deps = dependencies();
-  const serviceArticles = (count, marked = false) => Array.from({ length: count }, (_, index) => `<article${marked ? " data-sitesnap-service-card" : ""}><h3>Service ${index + 1}</h3></article>`).join("");
+  const verifiedServices = ["Roof Installation", "Roof Repair", "Gutter Installation", "Gutter Repair", "Roof Inspection", "Storm Damage Repair"];
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Acme Roofing", Category: "Roofing", Phone: "2125550199",
+    Address: "1 Main St", City: "New York", State: "NY", Email: "customer@example.com",
+    Services: verifiedServices, "Company Facebook": "https://facebook.com/acme-roofing"
+  } });
+  deps.sketchBrief.generate = async () => JSON.stringify({ BUSINESS_NAME: "Acme Roofing", SERVICES: verifiedServices });
+  const serviceArticles = (count, marked = false) => verifiedServices.slice(0, count).map((name) => `<article${marked ? " data-sitesnap-service-card" : ""}><h3>${name}</h3></article>`).join("");
   const page = ({ count, valid }) => `<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"><div${valid ? " data-sitesnap-services-intro class=\"w-full col-span-full\"" : ""}><h2>Services</h2></div><div${valid ? " data-sitesnap-services-cards class=\"w-full col-span-full\"" : ""}>${serviceArticles(count, valid)}</div></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>`;
   const invalid = page({ count: 5, valid: false });
   const repaired = page({ count: 6, valid: true });
@@ -350,12 +396,43 @@ test("04 repairs a five-card side-by-side Services layout before deployment", as
   assert.match(deps.calls.deployments[0], /data-sitesnap-services-cards class="w-full col-span-full"/);
 });
 
+test("04 removes plausible but unverified sub-services from a category-only lead", async () => {
+  const deps = dependencies();
+  deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
+    "Business Name": "Direct Detailer", Category: "Auto detailing service", Phone: "2125550199",
+    Address: "1 Main St", City: "New York", State: "NY", Email: "owner@example.com", "Source System": "site"
+  } });
+  deps.sketchBrief.generate = async () => JSON.stringify({
+    BUSINESS_NAME: "Direct Detailer",
+    SERVICES: ["Interior Detailing", "Paint Correction", "Hand Wash & Wax", "Odor Elimination"]
+  });
+  const page = (services) => `<!doctype html><html><head></head><body><header></header><main><section id="hero"></section><section id="services"><div data-sitesnap-services-intro class="w-full col-span-full"><h2>Services</h2></div><div data-sitesnap-services-cards class="w-full col-span-full">${services.map((name) => `<article data-sitesnap-service-card><h3>${name}</h3></article>`).join("")}</div></section><section id="process"></section><section id="reviews"></section><section id="contact"></section></main><footer></footer></body></html>`;
+  const invented = page(["Interior Detailing", "Paint Correction", "Hand Wash & Wax", "Odor Elimination"]);
+  const grounded = page(["Auto detailing service"]);
+  deps.sketchHtml.generate = async () => invented;
+  let auditCalls = 0;
+  let repairPrompt = "";
+  deps.sketchAudit.generate = async (prompt) => {
+    auditCalls += 1;
+    if (auditCalls === 2) repairPrompt = prompt.user;
+    return auditCalls === 1 ? invented : grounded;
+  };
+  const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true });
+  assert.equal(result.qualityRepairUsed, true);
+  assert.match(repairPrompt, /VERIFIED_SERVICES_CLOSED_LIST:\n\["Auto detailing service"\]/);
+  const html = deps.calls.deployments[0];
+  const servicesHtml = html.match(/<section id="services">[\s\S]*?<\/section>/i)?.[0] || "";
+  assert.equal((servicesHtml.match(/data-sitesnap-service-card/g) || []).length, 1);
+  assert.match(html, /Auto detailing service/);
+  assert.doesNotMatch(html, /Paint Correction|Odor Elimination/);
+});
+
 test("04 fails closed when stock remains in Services despite two authentic service assets", async () => {
   const deps = dependencies();
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
     "Business Name": "Acme Roofing", Category: "Roofing", Phone: "2125550199",
     Address: "1 Main St", City: "New York", State: "NY", Email: "customer@example.com",
-    "Main Photo URL": "https://images.example/main.jpg"
+    "Main Photo URL": "https://images.example/main.jpg", "Source System": "site"
   } });
   deps.tavily.search = async () => ({
     answer: "Official Acme Roofing images",
