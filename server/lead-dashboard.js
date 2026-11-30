@@ -693,18 +693,34 @@ export async function leadDashboardHandler(request, response) {
       }
       const recordId = text(request.body?.record_id);
       const runtime = createRuntimeDependencies({ airtable: true, firstSketch: true, vercelDelivery: true });
-      const result = await runFirstSketch(recordId, {
-        config: runtime.config,
-        airtable: runtime.airtable,
-        tavily: runtime.tavily,
-        pexels: runtime.pexels,
-        sketchBrief: runtime.sketchBrief,
-        sketchHtml: runtime.sketchHtml,
-        sketchAudit: runtime.sketchAudit,
-        sketchVision: runtime.sketchVision,
-        vercelDelivery: runtime.vercelDelivery,
-        mail: null
-      }, { testMode: true, skipEmail: true });
+      let rawRecord = null;
+      try {
+        rawRecord = await runtime.airtable.getRecordFromTable(runtime.config.airtable.rawOutscraperTableId, recordId);
+      } catch {}
+      const result = rawRecord?.id
+        ? await runRawFirstSketchTest({
+            config: runtime.config,
+            data: runtime.airtable,
+            tavily: runtime.tavily,
+            pexels: runtime.pexels,
+            sketchBrief: runtime.sketchBrief,
+            sketchHtml: runtime.sketchHtml,
+            sketchAudit: runtime.sketchAudit,
+            sketchVision: runtime.sketchVision,
+            vercelDelivery: runtime.vercelDelivery
+          }, { rawRecordId: recordId })
+        : await runFirstSketch(recordId, {
+            config: runtime.config,
+            airtable: runtime.airtable,
+            tavily: runtime.tavily,
+            pexels: runtime.pexels,
+            sketchBrief: runtime.sketchBrief,
+            sketchHtml: runtime.sketchHtml,
+            sketchAudit: runtime.sketchAudit,
+            sketchVision: runtime.sketchVision,
+            vercelDelivery: runtime.vercelDelivery,
+            mail: null
+          }, { testMode: true, skipEmail: true });
       console.log(JSON.stringify({ event: "first_sketch_dashboard_test_completed", ...result }));
       return response.status(200).json(result);
     }
