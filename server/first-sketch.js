@@ -31,7 +31,10 @@ function normalizedPhrase(value) {
 
 function safeUrlHost(value) {
   try {
-    return new URL(text(value)).hostname.toLowerCase().replace(/^www\./, "");
+    const raw = text(value);
+    if (!raw) return "";
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)
+      .hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
   } catch {
     return "";
   }
@@ -485,8 +488,11 @@ const NON_OFFICIAL_WEBSITE_HOSTS = [
 ];
 
 function isSiteSnapOwnedWebsite(value) {
+  const raw = lower(value);
   const host = safeUrlHost(value);
-  return host === "trysitesnap.com"
+  return /^(?:https?:\/\/)?(?:[^/@]+@)?(?:[^/.]+\.)*trysitesnap\.com(?:[/:?#]|$)/i.test(raw)
+    || /^(?:https?:\/\/)?(?:[^/@]+@)?(?:[^/.]+\.)*snapsite-preview\.vercel\.app(?:[/:?#]|$)/i.test(raw)
+    || host === "trysitesnap.com"
     || host.endsWith(".trysitesnap.com")
     || host === "snapsite-preview.vercel.app"
     || host.endsWith(".snapsite-preview.vercel.app");
@@ -1051,6 +1057,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const facts = rawFacts(raw.fields || {});
   facts.businessName ||= text(jobFields["Business Name"]);
   if (!facts.businessName) throw new Error("Business name is missing");
+  const suppliedWebsiteBeforeSanitizing = text(facts.website);
   if (isSiteSnapOwnedWebsite(facts.website)) facts.website = "";
 
   const [researchResult, stockResult] = await runStage("research", timings, () => Promise.allSettled([
@@ -1384,7 +1391,17 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     emailRedirected,
     draftUrl,
     deploymentId: deployment.id,
-    ...(options.testMode ? { runtimeRevision: text(process.env.VERCEL_GIT_COMMIT_SHA, "local").slice(0, 12) } : {}),
+    ...(options.testMode ? {
+      runtimeRevision: text(process.env.VERCEL_GIT_COMMIT_SHA, "local").slice(0, 12),
+      websiteDiagnostics: {
+        supplied: suppliedWebsiteBeforeSanitizing,
+        suppliedHost: safeUrlHost(suppliedWebsiteBeforeSanitizing),
+        suppliedRejectedAsSiteSnap: isSiteSnapOwnedWebsite(suppliedWebsiteBeforeSanitizing),
+        researched: researchedWebsite,
+        researchedHost: safeUrlHost(researchedWebsite),
+        researchedRejectedAsSiteSnap: isSiteSnapOwnedWebsite(researchedWebsite)
+      }
+    } : {}),
     resolvedWebsite: resolvedWebsite || null,
     websiteResolvedByResearch,
     auditUsed,

@@ -165,6 +165,7 @@ test("04 promotes a Tavily result to the official website only when it matches t
     ]
   };
   assert.equal(resolveOfficialWebsiteFromResearch(facts, research), "https://medicareplanchoices.org/");
+  assert.equal(resolveOfficialWebsiteFromResearch({ ...facts, website: "trysitesnap.com" }, research), "https://medicareplanchoices.org/");
   assert.equal(resolveOfficialWebsiteFromResearch(facts, {
     results: [{ title: "Another Agency", url: "https://unrelated.example", content: "Miami insurance" }]
   }), "");
@@ -218,6 +219,8 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
   assert.equal(result.resolvedWebsite, "https://medicareplanchoices.org/");
   assert.notEqual(result.runtimeRevision, undefined);
+  assert.equal(result.websiteDiagnostics.suppliedRejectedAsSiteSnap, true);
+  assert.equal(result.websiteDiagnostics.researchedRejectedAsSiteSnap, false);
   assert.match(briefInput, /Medicare Supplement Plans/);
   assert.match(briefInput, /official_website_crawl/);
   assert.deepEqual(result.brief.SERVICES, [
