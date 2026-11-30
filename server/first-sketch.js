@@ -212,17 +212,30 @@ function forceImageTagUrl(tag, url) {
 
 export function enforceManifestImagePlacements(rawHtml, manifest) {
   const heroUrl = text(manifest?.hero?.url);
-  if (!/^https:\/\//i.test(heroUrl)) return rawHtml;
+  const heroVideoUrl = text(manifest?.heroVideo?.url);
+  if (!/^https:\/\//i.test(heroUrl) && !/^https:\/\//i.test(heroVideoUrl)) return rawHtml;
   const hero = heroSectionHtml(rawHtml);
   if (!hero) return rawHtml;
 
-  let enforced = hero
-    .replace(/<img\b[^>]*>/gi, (tag) => forceImageTagUrl(tag, heroUrl))
-    .replace(/<source\b[^>]*>/gi, (tag) => {
-      const escapedUrl = escapeHtml(heroUrl);
-      const cleaned = tag.replace(/\s+(?:srcset|data-srcset)\s*=\s*(["'])[\s\S]*?\1/gi, "");
-      return cleaned.replace(/\s*\/?\s*>$/, (ending) => ` srcset="${escapedUrl}"${ending}`);
-    });
+  let enforced = hero;
+  if (/^https:\/\//i.test(heroUrl)) {
+    enforced = enforced
+      .replace(/<img\b[^>]*>/gi, (tag) => forceImageTagUrl(tag, heroUrl))
+      .replace(/<source\b[^>]*>/gi, (tag) => {
+        const escapedUrl = escapeHtml(heroUrl);
+        const cleaned = tag.replace(/\s+(?:srcset|data-srcset)\s*=\s*(["'])[\s\S]*?\1/gi, "");
+        return cleaned.replace(/\s*\/?\s*>$/, (ending) => ` srcset="${escapedUrl}"${ending}`);
+      });
+  }
+
+  if (/^https:\/\//i.test(heroVideoUrl)) {
+    const escapedVideo = escapeHtml(heroVideoUrl);
+    const poster = /^https:\/\//i.test(heroUrl) ? ` poster="${escapeHtml(heroUrl)}"` : "";
+    const type = /\.webm(?:[?#]|$)/i.test(heroVideoUrl) ? "video/webm" : "video/mp4";
+    const video = `<video data-sitesnap-hero-video class="sitesnap-hero-video" autoplay muted loop playsinline preload="metadata" aria-hidden="true"${poster}><source src="${escapedVideo}" type="${type}"></video>`;
+    enforced = enforced.replace(/<video\b[^>]*>[\s\S]*?<\/video>/gi, "");
+    enforced = enforced.replace(/(<section\b[^>]*>)/i, `$1${video}`);
+  }
 
   for (const asset of [manifest?.about, ...(manifest?.services || []), ...(manifest?.stockFallbacks || [])]) {
     const otherUrl = text(asset?.url);
@@ -248,6 +261,13 @@ function generatedQualityIssues(html, manifest, currentYear, verifiedServices = 
     const hero = heroSectionHtml(html);
     if (hero && /<img\b/i.test(hero) && !hero.includes(requiredHeroUrl) && !hero.includes(escapeHtml(requiredHeroUrl))) {
       issues.push("Hero must use the exact assigned hero image instead of another manifest or stock image");
+    }
+  }
+  const requiredHeroVideoUrl = text(manifest?.heroVideo?.url);
+  if (requiredHeroVideoUrl) {
+    const hero = heroSectionHtml(html);
+    if (!hero.includes(requiredHeroVideoUrl) || !/data-sitesnap-hero-video/i.test(hero)) {
+      issues.push("Hero must use the exact assigned official video as its background");
     }
   }
 
@@ -705,7 +725,7 @@ Use only the following controlled design vocabulary so the brief gives the HTML 
 
 Select PALETTE_ID first, then make the actual colors match its name. Use preserve only when the existing colors are already clear and professional, reinterpret when they are useful but need refinement, and replace when they are weak or irrelevant. LUXURY_DARK is reserved for businesses that clearly signal luxury or exclusivity. Explain the category fit and the chosen composition in CLAUDE_DESIGN_INSTRUCTIONS so the next model does not fall back to the same split hero and repeated card grid.
 
-Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. When two non-stock service assets exist, assign those two authentic assets to the two featured service cards and do not use stock in Services. If stock is truly required, its observed imageType and description must visibly match the exact service card; never use a repair/drain/job-site photo for a retail, showroom, supply or parts service. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
+Use only direct, useful HTTPS image URLs. Exclude search pages, tracking links, screenshots, website previews, maps, logos used as photos, avatars, icons, SVGs and tiny thumbnails. IMAGE_ASSET_MANIFEST is already ranked and assigned by observable source and visual analysis: preserve its hero/about/service placements, copy its ordered URLs into imagesArray, and use stockFallbacks only when an assigned authentic image is missing. When heroVideo exists, require that exact official video as the Hero background with hero.url as its poster/fallback; do not replace it with a still image. When two non-stock service assets exist, assign those two authentic assets to the two featured service cards and do not use stock in Services. If stock is truly required, its observed imageType and description must visibly match the exact service card; never use a repair/drain/job-site photo for a retail, showroom, supply or parts service. Portrait source photos must be shown in a portrait frame or with object-contain/object-position top rather than cropped into landscape. Preserve exact rating and review count in SOCIAL_PROOF_INSTRUCTIONS when supplied. Normalize a US phone for visible use without a leading +1 and make Call Now the primary CTA when a phone exists.
 
 Return strict JSON only, no markdown, using exactly these keys:
 {"BUSINESS_NAME":"","INDUSTRY":"","PHONE":"","ADDRESS":"","CITY_COUNTRY":"","MAP_URL":"","TAGLINE":"","EXISTING_COLORS":[],"RECOMMENDED_COLORS":[],"PRIMARY_COLOR":"","ACCENT_COLOR":"","BACKGROUND_COLOR":"","TEXT_COLOR":"","ABOUT_US":"","SERVICES":[],"SERVICE_DATA_MODE":"category_only","TESTIMONIALS":[],"SOCIAL_PROOF_INSTRUCTIONS":"","visual_keywords":"","imagesArray":[],"DESIGN_ARCHETYPE":"","PALETTE_ID":"","BACKGROUND_MODE":"","NEUTRAL_FAMILY":"","FONT_PAIR":"","LAYOUT_VARIANT":"","HERO_STYLE":"","SECTION_STYLE":"","IMAGE_TREATMENT":"","EXISTING_BRAND_CUES":[],"BRAND_CUE_STRENGTH":"","BRAND_COLOR_STRATEGY":"","UPGRADE_STRATEGY":"","INDUSTRY_FIT_REASON":"","AVOID_COLORS":[],"CLAUDE_DESIGN_INSTRUCTIONS":""}`;
@@ -718,6 +738,7 @@ OUTPUT AND SAFETY
 - Return one raw document beginning <!DOCTYPE html> and ending </html>, with a viewport meta tag. No markdown, comments or explanation. Never truncate: simplify decoration and copy before omitting required content.
 - Use only supplied HTTPS photo URLs. Never use screenshots, website previews, UI captures, logos, avatars, maps, icons, SVGs, data URLs or tiny thumbnails as hero/service/about photos.
 - IMAGE_ASSET_MANIFEST placements are mandatory. Use hero.url only for the Hero, about.url only for About when present, and services in their listed order. Do not repeat hero or about inside service cards, and do not reuse the same photo in multiple content sections. The two featured service cards must use the first two non-stock services assets whenever two exist; in that case use no stock image anywhere in Services. stockFallbacks may fill only a genuinely unassigned featured service photo when fewer than two authentic service assets exist, and only when the stock image's observed imageType and description visibly match that exact service. Never use a repair, drain-cleaning or job-site image for a retail, showroom, supply or parts card. Never replace an assigned authentic business photo with stock because stock looks more polished.
+- When IMAGE_ASSET_MANIFEST.heroVideo exists, use its exact URL in one Hero background <video data-sitesnap-hero-video autoplay muted loop playsinline preload="metadata"> with hero.url as poster. Keep it behind all copy and overlays, make it cover the Hero without affecting layout width, and retain one readable foreground photo/card only when it fits cleanly. Never put the video wrapper in a flex/grid content column.
 - Use only tel:, mailto: and internal anchors. Never link to the old business website. Use a third-party booking/order/reservation URL only when the data clearly supplies one.
 - Do not create forms, JSON-LD or real icons. Leave icons as contextual [ICON_*] placeholders for QA to replace. When a verified address exists, create one real Google Maps iframe inside Contact using https://www.google.com/maps?q=URL_ENCODED_ADDRESS&output=embed. Wrap it in <div data-sitesnap-map> and give the iframe full width, h-72 on mobile, h-96 on desktop, loading="lazy", a descriptive title, referrerpolicy="no-referrer-when-downgrade", rounded corners and border-0. Never leave an empty map placeholder, never create a second Location/Map section and never place the map after Contact or Footer. When no address exists, omit the map and its column completely.
 - Phone href values use digits only; visible US phone numbers omit +1. Important tap targets are at least 44px.
@@ -733,20 +754,20 @@ DESIGN COMPOSITION
 
 HERO AND COPY
 - Hero is the strongest visual moment and follows the brief rather than always using a split layout. Include location/eyebrow, a specific benefit-driven H1 preferably under eight words, one-sentence subheadline, primary Call CTA and a real photo.
-- Mobile Hero must contain a visible foreground photo card inside the Hero, aspect 4/3, never hidden at mobile. A background photo alone does not count. Use object-cover, never reduce the main image below 60% opacity, and use a readable text panel/overlay; no excessive viewport-height whitespace. If the desktop Hero occupies most of the first viewport, include a subtle scroll cue to #services.
+- Mobile Hero must remain one full-width content column. When heroVideo exists, the video is a full-bleed absolute background and must never become a flex/grid child or consume a content column; a separate foreground photo is optional. Without heroVideo, include one visible foreground photo card inside the Hero, aspect 4/3, never hidden at mobile. Use a readable text panel/overlay and no excessive viewport-height whitespace. If the desktop Hero occupies most of the first viewport, include a subtle scroll cue to #services.
 - Immediately after Hero add a compact factual strip of 3–5 short items, each 2–5 words, with small icon placeholders and no buttons, phones or unsupported claims.
 
 SERVICES — MANDATORY LAYOUT
 - SERVICES from WEBSITE_BRIEF is a closed whitelist. Never derive sub-services from INDUSTRY/category and never add a plausible service to fill the design. Render exactly the supplied number of SERVICES. When SERVICE_DATA_MODE is category_only, render exactly one main service card. Otherwise the supplied list will contain 2, 3, 4 or 6 verified items; never render 5. Add the literal attribute data-sitesnap-service-card to every main card. Do not insert CTA or value cards as services.
 - The Services eyebrow, heading and intro copy must be one full-width block above every service-card grid. Wrap that block in one element with the literal attribute data-sitesnap-services-intro and classes w-full col-span-full. Never place the Services intro beside cards, inside the same desktop grid row as cards, or in a narrow grid column. After the intro, use one separate wrapper with the literal attribute data-sitesnap-services-cards and classes w-full col-span-full. Put exactly two featured cards in grid grid-cols-1 md:grid-cols-2, then put all remaining compact cards immediately below in a separate full-width grid grid-cols-2. Do not use absolute positioning, manual row/column starts, masonry, col-span/row-span layout tricks or floating cards in Services. Featured cards must align with each other; compact cards must fill the same content width without orphan columns or large blank areas.
-- Featured service cards use real photos, aspect 4/3, object-cover, short title and short description.
+- Featured service cards use real photos, short title and short description. Use aspect 4/3 plus object-cover only for landscape/square sources. For portrait sources, preserve the full subject with a portrait frame or object-contain and object-position top; never force a portrait photo into a landscape object-cover crop.
 - Every compact card has exactly this visual structure: row 1 is icon + title on the same horizontal row; row 2 is a short description below the full row. Never put the icon above the title or in a separate left column beside both title and paragraph.
 - On mobile the compact-card grid is two columns (grid-cols-2), descriptions are text-sm, cards are tight and avoid empty vertical space. After the service grid add a short factual highlight strip with no buttons or phone.
 
 PROCESS, PROOF, ABOUT, CONTACT
 - Process has exactly three sequential customer-focused steps and a business-appropriate title, not automatically “How It Works.” On mobile each card uses number/icon + title in one row and description below; Process must look different from Services.
 - Use exact rating/review count only when supplied. Never invent or round; avoid emphasizing a review count below 50 unless the source makes it important. Prefer one star icon beside the exact numeric rating. If showing a five-star visual, render exactly five star icons inside one compact inline-flex flex-row flex-nowrap container; stars must never stack vertically, and the exact numeric rating remains visible beside them. Use real testimonials only; never invent quotes, reviewers or initials. If none exist, use factual trust/value cards without quotation marks. Mobile testimonials use native horizontal swipe (overflow-x-auto, snap-x, cards min-width about 85vw), visible accessible left/right controls and lightweight JavaScript; controls are hidden or unnecessary on the desktop grid.
-- About is concise and editorial, not another centered card grid. Use a safe real photo with a 4/3 crop when one is available.
+- About is concise and editorial, not another centered card grid. Use a safe real photo when one is available; preserve portrait subjects with a portrait frame or object-contain rather than cropping their face/body into 4/3.
 - Contact is one polished responsive closing panel immediately before Footer. With an address, it is a single grid with contact details first and the real [data-sitesnap-map] iframe second: one column on mobile and two balanced columns from md upward. The map must be inside #contact, not below it or in a separate section. Without an address, Contact is one column and contains no empty map space. Include phone, address, Call CTA and hours only when supplied. No form.
 - The Footer may show a copyright year only as ${currentYear}; never copy an older year from the existing website or research.
 
@@ -926,12 +947,13 @@ if(services){
 }
 var photos=[].slice.call(document.images).filter(function(img){return !img.closest("header")&&!img.classList.contains("sitesnap-brand-logo")});
 function validPhoto(img){return img.complete&&img.naturalWidth>=240&&img.naturalHeight>=160}
+function protectPortrait(img){if(!img||!img.complete||!img.naturalWidth)return;if(img.naturalHeight/img.naturalWidth>1.15&&img.closest("#services,#about"))img.classList.add("sitesnap-portrait-safe")}
 function repairPhoto(img,finalAttempt){if(validPhoto(img))return;if(img.dataset.sitesnapImageRepair==="done"){if(finalAttempt)img.style.display="none";return}var replacement=photos.find(function(candidate){return candidate!==img&&validPhoto(candidate)});if(replacement){img.dataset.sitesnapImageRepair="done";img.src=replacement.currentSrc||replacement.src;return}if(finalAttempt){img.dataset.sitesnapImageRepair="done";img.style.display="none";img.setAttribute("aria-hidden","true")}}
-photos.forEach(function(img){img.addEventListener("error",function(){setTimeout(function(){repairPhoto(img,false)},250)},{once:true})});
+photos.forEach(function(img){if(img.complete)protectPortrait(img);else img.addEventListener("load",function(){protectPortrait(img)},{once:true});img.addEventListener("error",function(){setTimeout(function(){repairPhoto(img,false)},250)},{once:true})});
 setTimeout(function(){photos.forEach(function(img){if(img.complete&&img.naturalWidth===0)repairPhoto(img,true)})},2500);
 sections.slice(1).forEach(function(x){x.classList.add("sitesnap-reveal")});
 if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sitesnap-visible");io.unobserve(e.target)}})},{threshold:.08});sections.slice(1).forEach(function(x){io.observe(x)})}else{sections.forEach(function(x){x.classList.add("sitesnap-visible")})}
-var heroSection=document.getElementById("hero")||sections[0],hero=heroSection&&heroSection.querySelector("img"),heroMotion=${JSON.stringify(heroMotion)};
+var heroSection=document.getElementById("hero")||sections[0],hero=heroSection&&heroSection.querySelector("img"),heroVideo=heroSection&&heroSection.querySelector("video[data-sitesnap-hero-video]"),heroMotion=${JSON.stringify(heroMotion)};
 function validHeroPhoto(img){return img.complete&&img.naturalWidth>=900&&img.naturalHeight>=500&&img.naturalWidth*img.naturalHeight>=450000}
 function rejectHero(reason){
   hero.dataset.sitesnapHeroReady="true";hero.dataset.sitesnapHeroRejected=reason;hero.style.display="none";
@@ -949,7 +971,7 @@ function startHeroMotion(){
   hero.dataset.sitesnapHeroReady="true";
   hero.classList.add("sitesnap-hero-image");hero.dataset.sitesnapHeroMotion=heroMotion;if(heroSection)heroSection.dataset.sitesnapHeroMotion=heroMotion;
   if(heroMotion!=="mosaic"||matchMedia("(prefers-reduced-motion: reduce)").matches){hero.classList.add("sitesnap-hero-drift");return}
-  var stage=hero.parentElement;if(!stage)return;stage.classList.add("sitesnap-hero-stage","sitesnap-mosaic-running");
+  var stage=hero.parentElement;if(!stage)return;if(getComputedStyle(stage).position==="static")stage.style.position="relative";stage.classList.add("sitesnap-hero-stage","sitesnap-mosaic-running");
   var layer=document.createElement("div");layer.className="sitesnap-hero-mosaic-layer";layer.setAttribute("aria-hidden","true");
   var source=hero.currentSrc||hero.src,position=getComputedStyle(hero).objectPosition||"50% 50%";
   for(var row=0;row<3;row++){for(var column=0;column<4;column++){
@@ -960,7 +982,7 @@ function startHeroMotion(){
   stage.insertBefore(layer,hero.nextSibling);requestAnimationFrame(function(){layer.classList.add("sitesnap-mosaic-visible")});
   setTimeout(function(){stage.classList.remove("sitesnap-mosaic-running");stage.classList.add("sitesnap-mosaic-complete");layer.classList.add("sitesnap-mosaic-finished")},1250)
 }
-if(hero){if(hero.complete)startHeroMotion();else{hero.addEventListener("load",startHeroMotion,{once:true});hero.addEventListener("error",function(){hero.dataset.sitesnapHeroRejected="load-error"},{once:true})}}
+if(heroVideo&&heroSection){heroSection.classList.add("sitesnap-hero-has-video");[].slice.call(heroSection.querySelectorAll("img")).forEach(function(img){var frame=img.parentElement;if(frame&&frame!==heroSection&&getComputedStyle(frame).position==="absolute")frame.classList.add("sitesnap-video-replaced-background")});var play=heroVideo.play();if(play&&play.catch)play.catch(function(){heroVideo.dataset.sitesnapAutoplay="blocked"})}else if(hero){if(hero.complete)startHeroMotion();else{hero.addEventListener("load",startHeroMotion,{once:true});hero.addEventListener("error",function(){hero.dataset.sitesnapHeroRejected="load-error"},{once:true})}}
 })();</script>`;
   const block = `<style data-sitesnap-preview>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
@@ -978,7 +1000,7 @@ footer:not([data-sitesnap-footer]){background:#062f26!important;color:#f8fafc!im
 .sitesnap-design-notes-overlay{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.72)}
 .sitesnap-design-notes-overlay[data-open="true"]{display:flex}.sitesnap-design-notes-card{position:relative;width:min(620px,100%);max-height:85vh;overflow:auto;border-radius:24px;background:#fff;padding:32px;color:#0f172a;box-shadow:0 25px 70px rgba(0,0,0,.35);font:500 16px/1.65 Inter,system-ui,sans-serif}.sitesnap-design-notes-close{position:absolute;right:14px;top:10px;border:0;background:transparent;font-size:28px;cursor:pointer;min-width:44px;min-height:44px}
 #finalize-section,#finalize-section *{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important}#finalize-section{clear:both;padding:70px 20px;border-top:5px solid #facc15;background:#0070f3;text-align:center}#finalize-section h2{margin:0 0 18px;color:#facc15;font-size:clamp(32px,6vw,48px);font-weight:900;line-height:1.08;letter-spacing:-.035em}#finalize-section p{max-width:800px;margin:0 auto 30px;color:#fff;font-size:18px;line-height:1.65}#finalize-section a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border-radius:999px;background:#facc15;color:#0754b8;padding:14px 28px;text-decoration:none;font-weight:900}
-.sitesnap-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s ease,transform .9s ease}.sitesnap-reveal.sitesnap-visible{opacity:1;transform:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-drift{animation:sitesnap-hero-drift 13s ease-in-out infinite alternate!important;will-change:transform}.sitesnap-hero-stage{position:relative!important;overflow:hidden!important}.sitesnap-hero-stage>.sitesnap-hero-image{transition:filter .85s ease,transform .85s ease}.sitesnap-hero-stage.sitesnap-mosaic-running>.sitesnap-hero-image{filter:blur(7px);transform:scale(1.025)}.sitesnap-hero-mosaic-layer{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;transition:opacity .45s ease}.sitesnap-hero-tile{position:absolute;overflow:hidden;opacity:0;transform:translate3d(var(--sitesnap-tile-x),var(--sitesnap-tile-y),0) scale(.985)}.sitesnap-hero-tile img{position:absolute;width:400%;height:300%;max-width:none;object-fit:cover}.sitesnap-mosaic-visible .sitesnap-hero-tile{animation:sitesnap-hero-tile-in .62s cubic-bezier(.22,1,.36,1) var(--sitesnap-tile-delay) forwards}.sitesnap-mosaic-finished{opacity:0}.sitesnap-mosaic-complete>.sitesnap-hero-image{filter:none;transform:none}@keyframes sitesnap-hero-drift{from{transform:scale(1.025) translate3d(-.7%,0,0)}to{transform:scale(1.055) translate3d(.7%,0,0)}}@keyframes sitesnap-hero-tile-in{to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+.sitesnap-portrait-safe{object-fit:contain!important;object-position:center top!important;background:linear-gradient(135deg,#f1f5f9,#e2e8f0)!important}.sitesnap-video-replaced-background{display:none!important}.sitesnap-hero-has-video{position:relative;isolation:isolate;overflow:hidden}.sitesnap-hero-video{position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;max-width:none!important;object-fit:cover!important;object-position:center!important;filter:brightness(.58);z-index:0!important;pointer-events:none}.sitesnap-hero-has-video>.sitesnap-hero-video~*{z-index:1}.sitesnap-reveal{opacity:0;transform:translateY(28px);transition:opacity .9s ease,transform .9s ease}.sitesnap-reveal.sitesnap-visible{opacity:1;transform:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-drift{animation:sitesnap-hero-drift 13s ease-in-out infinite alternate!important;will-change:transform}.sitesnap-hero-stage{overflow:hidden!important}.sitesnap-hero-stage>.sitesnap-hero-image{transition:filter .85s ease,transform .85s ease}.sitesnap-hero-stage.sitesnap-mosaic-running>.sitesnap-hero-image{filter:blur(7px);transform:scale(1.025)}.sitesnap-hero-mosaic-layer{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;transition:opacity .45s ease}.sitesnap-hero-tile{position:absolute;overflow:hidden;opacity:0;transform:translate3d(var(--sitesnap-tile-x),var(--sitesnap-tile-y),0) scale(.985)}.sitesnap-hero-tile img{position:absolute;width:400%;height:300%;max-width:none;object-fit:cover}.sitesnap-mosaic-visible .sitesnap-hero-tile{animation:sitesnap-hero-tile-in .62s cubic-bezier(.22,1,.36,1) var(--sitesnap-tile-delay) forwards}.sitesnap-mosaic-finished{opacity:0}.sitesnap-mosaic-complete>.sitesnap-hero-image{filter:none;transform:none}@keyframes sitesnap-hero-drift{from{transform:scale(1.025) translate3d(-.7%,0,0)}to{transform:scale(1.055) translate3d(.7%,0,0)}}@keyframes sitesnap-hero-tile-in{to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 @media(max-width:480px){.sitesnap-preview-cta{right:16px;bottom:16px;width:50px;height:50px;min-height:50px;padding:0;font-size:0}.sitesnap-preview-cta:before{content:"💡";font-size:21px;line-height:1}.sitesnap-design-notes-card{padding:28px 22px}#finalize-section{padding:56px 18px}}
 @media(prefers-reduced-motion:reduce){.sitesnap-reveal{opacity:1;transform:none;transition:none}.sitesnap-hero-image{animation:none!important}.sitesnap-hero-mosaic-layer{display:none!important}.sitesnap-hero-stage>.sitesnap-hero-image{filter:none!important;transform:none!important;transition:none!important}}
 </style>
@@ -1152,12 +1174,13 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const [websiteResult] = await runStage("website_discovery", timings, () => Promise.allSettled([
     resolvedWebsite
       ? (websiteDiscovery || discoverWebsiteEvidence)(resolvedWebsite)
-      : Promise.resolve({ images: [], pages: [] })
+      : Promise.resolve({ images: [], videos: [], pages: [] })
   ]));
   const websiteEvidence = websiteResult.status === "fulfilled"
     ? websiteResult.value
-    : { images: [], pages: [] };
+    : { images: [], videos: [], pages: [] };
   const websiteCandidates = Array.isArray(websiteEvidence) ? websiteEvidence : (websiteEvidence.images || []);
+  const websiteVideos = Array.isArray(websiteEvidence) ? [] : (websiteEvidence.videos || []);
   const websitePages = Array.isArray(websiteEvidence) ? [] : (websiteEvidence.pages || []);
   if (websitePages.length) {
     research = {
@@ -1243,7 +1266,15 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       visionProviderFailed = true;
     }
   }
-  const assetManifest = buildImageAssetManifest(imageCandidates, vision, { logo: facts.logo });
+  const assetManifest = {
+    ...buildImageAssetManifest(imageCandidates, vision, { logo: facts.logo }),
+    heroVideo: websiteVideos[0] ? {
+      url: websiteVideos[0].url,
+      source: "existing_website",
+      description: websiteVideos[0].description || "Official business hero video",
+      pageUrl: websiteVideos[0].pageUrl || resolvedWebsite || ""
+    } : null
+  };
   let briefFallbackUsed = false;
   let brief;
   try {

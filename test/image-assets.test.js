@@ -37,6 +37,20 @@ test("website evidence includes official page copy for the brief", async () => {
   assert.match(evidence.pages[1].content, /Florida families/);
 });
 
+test("website evidence extracts a direct official hero video but rejects third-party video URLs", async () => {
+  const html = `<!doctype html><html><head><title>Acme Med Spa</title></head><body>
+    <div data-settings="{&quot;background_video_link&quot;:&quot;https:\/\/example.com\/uploads\/homepage-header.mp4&quot;}"></div>
+    <video autoplay muted loop playsinline poster="/hero.jpg"><source src="/uploads/official-header.mp4" type="video/mp4"><source src="https://video.example.net/untrusted.mp4"></video>
+  </body></html>`;
+  const evidence = await discoverWebsiteEvidence("https://example.com", {
+    fetchImpl: async () => new Response(html, { status: 200, headers: { "Content-Type": "text/html" } })
+  });
+  assert.equal(evidence.videos.length, 2);
+  assert.equal(evidence.videos[0].url, "https://example.com/uploads/official-header.mp4");
+  assert.equal(evidence.videos[0].poster, "https://example.com/hero.jpg");
+  assert.equal(evidence.videos[1].url, "https://example.com/uploads/homepage-header.mp4");
+});
+
 test("Wix thumbnails are upgraded to the original media asset before ranking", () => {
   const thumbnail = "https://static.wixstatic.com/media/photo~mv2.jpg/v1/fill/w_313,h_312,q_90,enc_avif,quality_auto/photo~mv2.jpg";
   const candidates = buildImageCandidates({

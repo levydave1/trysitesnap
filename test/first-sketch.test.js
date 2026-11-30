@@ -28,6 +28,23 @@ test("assigned hero image is enforced after model generation without changing se
   assert.doesNotMatch(hero, /\bsrcset="[^"]+\s(?:1x|2x)/i);
 });
 
+test("official hero video is deterministically placed as a background with an image poster", () => {
+  const heroImage = "https://example.com/hero.jpg";
+  const heroVideo = "https://example.com/hero.mp4";
+  const html = `<!doctype html><html><body><section id="hero"><div class="absolute inset-0"><img src="https://example.com/wrong.jpg"></div><div class="relative"><h1>Acme</h1></div></section></body></html>`;
+  const result = enforceManifestImagePlacements(html, {
+    hero: { url: heroImage, source: "existing_website" },
+    heroVideo: { url: heroVideo, source: "existing_website" },
+    services: [],
+    stockFallbacks: []
+  });
+  const hero = result.match(/<section id="hero"[\s\S]*?<\/section>/i)?.[0] || "";
+  assert.match(hero, /<video[^>]+data-sitesnap-hero-video[^>]+autoplay[^>]+muted[^>]+loop[^>]+playsinline/i);
+  assert.match(hero, /poster="https:\/\/example\.com\/hero\.jpg"/i);
+  assert.match(hero, /<source src="https:\/\/example\.com\/hero\.mp4" type="video\/mp4">/i);
+  assert.match(hero, /<img src="https:\/\/example\.com\/hero\.jpg"/i);
+});
+
 function dependencies(overrides = {}) {
   const calls = { updates: [], rawUpdates: [], mail: [], telegram: [], deployments: [] };
   return {

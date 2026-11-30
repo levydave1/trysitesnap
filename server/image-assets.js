@@ -168,6 +168,41 @@ function extractImages(html, pageUrl, source = "existing_website") {
   return output;
 }
 
+function extractVideos(html, pageUrl) {
+  const output = [];
+  const title = pageTitle(html);
+  const pageHost = new URL(pageUrl).hostname;
+  const addVideo = (rawUrl, attributes = {}) => {
+    const url = safeRemoteUrl(text(rawUrl).replace(/\\\//g, "/"), pageUrl).replace(/^http:/i, "https:");
+    if (!url || !/\.(?:mp4|webm)(?:[?#]|$)/i.test(url)) return;
+    if (new URL(url).hostname !== pageHost) return;
+    output.push({
+      url,
+      source: "existing_website",
+      pageUrl,
+      description: `${title || "Official website"} hero video`,
+      poster: text(attributes.poster) ? safeRemoteUrl(attributes.poster, pageUrl) : "",
+      width: Number(attributes.width) || null,
+      height: Number(attributes.height) || null
+    });
+  };
+  for (const match of html.matchAll(/<video\b([^>]*)>([\s\S]*?)<\/video>/gi)) {
+    const attributes = tagAttributes(`<video ${match[1]}>`);
+    addVideo(attributes.src || attributes["data-src"], attributes);
+    for (const source of match[2].matchAll(/<source\b[^>]*>/gi)) {
+      const sourceAttributes = tagAttributes(source[0]);
+      addVideo(sourceAttributes.src || sourceAttributes["data-src"], attributes);
+    }
+  }
+  for (const match of html.matchAll(/<video\b[^>]*\/>/gi)) {
+    const attributes = tagAttributes(match[0]);
+    addVideo(attributes.src || attributes["data-src"], attributes);
+  }
+  const decodedHtml = decodeEntities(html).replace(/\\\//g, "/");
+  for (const match of decodedHtml.matchAll(/https?:\/\/[^\s"'<>]+?\.(?:mp4|webm)(?:\?[^\s"'<>]*)?/gi)) addVideo(match[0]);
+  return output;
+}
+
 function relevantInternalLinks(html, pageUrl, limit) {
   const base = new URL(pageUrl);
   const candidates = [];
@@ -196,19 +231,20 @@ async function fetchWebsitePage(url, fetchImpl, timeoutMs) {
 
 export async function discoverWebsiteEvidence(website, { fetchImpl = fetch, maxPages = 4, timeoutMs = 12000 } = {}) {
   const startUrl = safeRemoteUrl(website);
-  if (!startUrl) return { images: [], pages: [] };
+  if (!startUrl) return { images: [], videos: [], pages: [] };
   let home;
   try {
     home = await fetchWebsitePage(startUrl, fetchImpl, timeoutMs);
   } catch {
-    return { images: [], pages: [] };
+    return { images: [], videos: [], pages: [] };
   }
-  if (!home) return { images: [], pages: [] };
+  if (!home) return { images: [], videos: [], pages: [] };
   const pages = [home];
   const links = relevantInternalLinks(home.html, home.url, Math.max(0, maxPages - 1));
   const extras = await Promise.allSettled(links.map((url) => fetchWebsitePage(url, fetchImpl, timeoutMs)));
   for (const item of extras) if (item.status === "fulfilled" && item.value) pages.push(item.value);
   const output = pages.flatMap((page) => extractImages(page.html, page.url));
+  const videoOutput = pages.flatMap((page) => extractVideos(page.html, page.url));
   const unique = [];
   const seen = new Set();
   for (const candidate of output) {
@@ -219,6 +255,9 @@ export async function discoverWebsiteEvidence(website, { fetchImpl = fetch, maxP
   }
   return {
     images: unique.slice(0, 40),
+    videos: videoOutput.filter((candidate, index, values) => (
+      values.findIndex((item) => item.url.replace(/[#].*$/, "") === candidate.url.replace(/[#].*$/, "")) === index
+    )).slice(0, 4),
     pages: pages.map((page) => ({
       title: pageTitle(page.html),
       url: page.url,
