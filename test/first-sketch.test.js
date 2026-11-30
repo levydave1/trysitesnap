@@ -165,6 +165,18 @@ test("04 promotes a Tavily result to the official website only when it matches t
     ]
   };
   assert.equal(resolveOfficialWebsiteFromResearch(facts, research), "https://medicareplanchoices.org/");
+  assert.equal(resolveOfficialWebsiteFromResearch(facts, {
+    results: [
+      {
+        title: "Medical plan choices | Adobe OE Experience",
+        url: "https://benefitsenrollment.adobe.com/medical-plan-choices"
+      },
+      {
+        title: "Medical Plan Choices",
+        url: "https://medicareplanchoices.org"
+      }
+    ]
+  }), "https://medicareplanchoices.org/");
   assert.equal(resolveOfficialWebsiteFromResearch({ ...facts, website: "trysitesnap.com" }, research), "https://medicareplanchoices.org/");
   assert.equal(resolveOfficialWebsiteFromResearch(facts, {
     results: [{ title: "Another Agency", url: "https://unrelated.example", content: "Miami insurance" }]

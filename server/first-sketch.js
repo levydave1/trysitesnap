@@ -514,10 +514,11 @@ export function resolveOfficialWebsiteFromResearch(facts, research) {
   if (supplied) return supplied;
   const business = normalizedPhrase(facts?.businessName);
   const businessTokens = business.split(" ").filter((token) => token.length >= 4);
+  const minimumStrongHostTokens = Math.max(1, Math.ceil(businessTokens.length * 0.6));
   const phoneDigits = text(facts?.phone).replace(/\D/g, "").slice(-10);
   const city = normalizedPhrase(facts?.city);
   const state = normalizedPhrase(facts?.state);
-  const candidates = matchedResearchResults(research, facts || {}).map((result, index) => {
+  const candidates = (research?.results || []).map((result, index) => {
     const candidate = canonicalOfficialWebsite(result?.url);
     if (!candidate) return null;
     const title = normalizedPhrase(result?.title);
@@ -526,11 +527,24 @@ export function resolveOfficialWebsiteFromResearch(facts, research) {
     const hostCompact = hostPhrase.replace(/\s/g, "");
     const matchingHostTokens = businessTokens.filter((token) => hostCompact.includes(token));
     const resultDigits = text(`${result?.title || ""} ${result?.content || result?.raw_content || ""}`).replace(/\D/g, "");
+    const titleExactlyMatches = title === business;
+    const titleContainsBusiness = Boolean(business && title.includes(business));
+    const corroboratedResult = researchResultMatchesBusiness(result, facts || {});
+    const hostStronglyMatches = Boolean(
+      businessTokens.length
+      && matchingHostTokens.length >= minimumStrongHostTokens
+    );
+    // Tavily sometimes returns an exact official result with only title + URL and no
+    // snippet. Keep requiring either normal business corroboration or a strong match
+    // between an exact business title and the candidate host so a similarly named
+    // article or benefits page cannot become the official site.
+    if (!corroboratedResult && !(titleExactlyMatches && hostStronglyMatches)) return null;
     let score = Math.max(0, 20 - index);
-    if (title === business) score += 140;
-    else if (title.includes(business)) score += 90;
+    if (titleExactlyMatches) score += 140;
+    else if (titleContainsBusiness) score += 90;
     if (businessTokens.length && matchingHostTokens.length === businessTokens.length) score += 120;
     else score += matchingHostTokens.length * 35;
+    if (corroboratedResult) score += 30;
     if (phoneDigits.length === 10 && resultDigits.includes(phoneDigits)) score += 35;
     if (city && body.includes(city)) score += 15;
     if (state && body.includes(state)) score += 10;
