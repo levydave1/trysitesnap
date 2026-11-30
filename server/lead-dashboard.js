@@ -272,6 +272,62 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
   }
 }
 
+export async function runRawFirstSketchTest(dependencies, options = {}) {
+  const { config, data } = dependencies;
+  const rawRecordId = text(options.rawRecordId);
+  if (!/^rec[a-zA-Z0-9]{14}$/.test(rawRecordId)) {
+    const error = new Error("A valid raw business record ID is required");
+    error.code = "INVALID_RAW_RECORD_ID";
+    throw error;
+  }
+  if (typeof data.deleteRecordsFromTable !== "function") {
+    const error = new Error("Temporary dashboard test cleanup is not available");
+    error.code = "POSTGRES_DELETE_REQUIRED";
+    throw error;
+  }
+  const raw = await data.getRecordFromTable(config.airtable.rawOutscraperTableId, rawRecordId);
+  const fields = raw?.fields || {};
+  const businessName = text(fields["Business Name"]);
+  if (!businessName) {
+    const error = new Error("The selected raw record has no business name");
+    error.code = "RAW_BUSINESS_NAME_MISSING";
+    throw error;
+  }
+
+  const job = await data.createRecord(config.airtable.tableId, {
+    "Business ID": rawRecordId,
+    "Business Name": businessName,
+    "Customer Email": config.firstSketch.testRecipient,
+    "Generation Status": "TEST - Temporary Raw Lead",
+    "Delivery Channel": "dashboard_raw_test",
+    "Sketch Delivery Status": "pending_test"
+  });
+  if (!job?.id) throw new Error("The temporary sketch job could not be created");
+
+  try {
+    const generated = await (options.runSketch || runFirstSketch)(job.id, {
+      config,
+      airtable: data,
+      tavily: dependencies.tavily,
+      pexels: dependencies.pexels,
+      sketchBrief: dependencies.sketchBrief,
+      sketchHtml: dependencies.sketchHtml,
+      sketchAudit: dependencies.sketchAudit,
+      sketchVision: dependencies.sketchVision,
+      vercelDelivery: dependencies.vercelDelivery,
+      mail: null
+    }, { testMode: true, skipEmail: true });
+    return {
+      ...generated,
+      rawRecordId,
+      businessName,
+      temporaryJobDeleted: true
+    };
+  } finally {
+    await data.deleteRecordsFromTable(config.airtable.tableId, [job.id]);
+  }
+}
+
 function cookies(request) {
   return Object.fromEntries(text(request.headers?.cookie).split(";").map((part) => {
     const index = part.indexOf("=");
@@ -652,6 +708,25 @@ export async function leadDashboardHandler(request, response) {
       console.log(JSON.stringify({ event: "first_sketch_dashboard_test_completed", ...result }));
       return response.status(200).json(result);
     }
+    if (request.method === "POST" && action === "first_sketch_raw_test") {
+      if (request.body?.confirm !== "GENERATE_RAW_FIRST_SKETCH_TEST") {
+        return response.status(400).json({ success: false, code: "RAW_FIRST_SKETCH_TEST_CONFIRMATION_REQUIRED" });
+      }
+      const runtime = createRuntimeDependencies({ airtable: true, firstSketch: true, vercelDelivery: true });
+      const result = await runRawFirstSketchTest({
+        config: runtime.config,
+        data: runtime.airtable,
+        tavily: runtime.tavily,
+        pexels: runtime.pexels,
+        sketchBrief: runtime.sketchBrief,
+        sketchHtml: runtime.sketchHtml,
+        sketchAudit: runtime.sketchAudit,
+        sketchVision: runtime.sketchVision,
+        vercelDelivery: runtime.vercelDelivery
+      }, { rawRecordId: request.body?.raw_record_id });
+      console.log(JSON.stringify({ event: "raw_first_sketch_dashboard_test_completed", ...result }));
+      return response.status(200).json(result);
+    }
     if (request.method === "POST" && action === "first_sketch_local_test") {
       if (request.body?.confirm !== "GENERATE_FIRST_SKETCH_LOCAL_TEST") {
         return response.status(400).json({ success: false, code: "FIRST_SKETCH_LOCAL_TEST_CONFIRMATION_REQUIRED" });
@@ -729,7 +804,7 @@ export async function leadDashboardHandler(request, response) {
     return response.status(500).json({
       success: false,
       code: error.code || "LEAD_DASHBOARD_FAILED",
-      ...(new Set(["first_sketch_test", "first_sketch_local_test"]).has(action) ? {
+      ...(new Set(["first_sketch_test", "first_sketch_raw_test", "first_sketch_local_test"]).has(action) ? {
         stage: error.stage || null,
         upstreamStatus: error.upstreamStatus || null,
         details: text(error.upstreamDetails || error.message).slice(0, 300),

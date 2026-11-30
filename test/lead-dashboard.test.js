@@ -4,9 +4,43 @@ import { config } from "../server/config.js";
 import {
   buildDashboardOverview,
   createDashboardSession,
+  runRawFirstSketchTest,
   simulatePositiveReplyTest,
   verifyDashboardSession
 } from "../server/lead-dashboard.js";
+
+test("raw first-sketch test creates and removes a temporary no-email job", async () => {
+  const created = [];
+  const deleted = [];
+  const data = {
+    async getRecordFromTable(tableId, recordId) {
+      assert.equal(tableId, config.airtable.rawOutscraperTableId);
+      assert.equal(recordId, "rec1234567890abcd");
+      return { id: recordId, fields: { "Business Name": "Beyond Beauty Med" } };
+    },
+    async createRecord(tableId, fields) {
+      created.push({ tableId, fields });
+      return { id: "recTemporaryJob1", fields };
+    },
+    async deleteRecordsFromTable(tableId, ids) {
+      deleted.push({ tableId, ids });
+      return ids;
+    }
+  };
+  const result = await runRawFirstSketchTest({ config, data }, {
+    rawRecordId: "rec1234567890abcd",
+    runSketch: async (recordId, dependencies, options) => {
+      assert.equal(recordId, "recTemporaryJob1");
+      assert.equal(dependencies.mail, null);
+      assert.deepEqual(options, { testMode: true, skipEmail: true });
+      return { success: true, draftUrl: "https://preview.vercel.app", recipient: null, emailSkipped: true };
+    }
+  });
+  assert.equal(created.length, 1);
+  assert.equal(created[0].fields["Delivery Channel"], "dashboard_raw_test");
+  assert.equal(result.temporaryJobDeleted, true);
+  assert.deepEqual(deleted, [{ tableId: config.airtable.tableId, ids: ["recTemporaryJob1"] }]);
+});
 
 test("dashboard sessions are signed, expire, and reject tampering", () => {
   const key = "a-long-dashboard-access-key-for-tests";
