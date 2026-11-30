@@ -12,7 +12,7 @@ async function authorized(request) {
     return verifyGitHubOidcToken(authorization.slice(7), {
       audience: "sitesnap-reply-test",
       workflowFiles: ["simulate-positive-reply-test.yml"],
-      allowedEvents: ["workflow_dispatch"]
+      allowedEvents: ["push", "workflow_dispatch"]
     });
   }
   return verifyGitHubOidcToken(authorization.slice(7), {

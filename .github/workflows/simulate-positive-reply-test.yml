@@ -2,6 +2,9 @@ name: Safe positive reply test
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "ops/run-positive-reply-test.txt"
 
 permissions:
   contents: read
