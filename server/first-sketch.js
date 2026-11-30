@@ -856,10 +856,21 @@ setTimeout(function(){photos.forEach(function(img){if(img.complete&&img.naturalW
 sections.slice(1).forEach(function(x){x.classList.add("sitesnap-reveal")});
 if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sitesnap-visible");io.unobserve(e.target)}})},{threshold:.08});sections.slice(1).forEach(function(x){io.observe(x)})}else{sections.forEach(function(x){x.classList.add("sitesnap-visible")})}
 var heroSection=document.getElementById("hero")||sections[0],hero=heroSection&&heroSection.querySelector("img"),heroMotion=${JSON.stringify(heroMotion)};
+function validHeroPhoto(img){return img.complete&&img.naturalWidth>=900&&img.naturalHeight>=550}
+function rejectHero(reason){
+  hero.dataset.sitesnapHeroReady="true";hero.dataset.sitesnapHeroRejected=reason;hero.style.display="none";
+  var frame=hero.parentElement;if(frame&&frame!==heroSection){frame.style.display="none";var layout=frame.parentElement;if(layout&&getComputedStyle(layout).display==="grid")layout.style.gridTemplateColumns="minmax(0,1fr)"}
+}
 function startHeroMotion(){
   if(!hero||hero.dataset.sitesnapHeroReady)return;
+  if(!validHeroPhoto(hero)){
+    var replacement=photos.find(function(candidate){return candidate!==hero&&validHeroPhoto(candidate)});
+    if(replacement&&hero.dataset.sitesnapHeroFallback!=="pending"){
+      hero.dataset.sitesnapHeroFallback="pending";hero.addEventListener("load",startHeroMotion,{once:true});hero.src=replacement.currentSrc||replacement.src;return
+    }
+    rejectHero("small");return
+  }
   hero.dataset.sitesnapHeroReady="true";
-  if(hero.naturalWidth<1200||hero.naturalHeight<600){hero.dataset.sitesnapHeroRejected="small";hero.style.display="none";return}
   hero.classList.add("sitesnap-hero-image");hero.dataset.sitesnapHeroMotion=heroMotion;if(heroSection)heroSection.dataset.sitesnapHeroMotion=heroMotion;
   if(heroMotion!=="mosaic"||matchMedia("(prefers-reduced-motion: reduce)").matches){hero.classList.add("sitesnap-hero-drift");return}
   var stage=hero.parentElement;if(!stage)return;stage.classList.add("sitesnap-hero-stage","sitesnap-mosaic-running");
