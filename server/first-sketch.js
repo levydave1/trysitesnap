@@ -484,6 +484,14 @@ const NON_OFFICIAL_WEBSITE_HOSTS = [
   "trysitesnap.com", "snapsite-preview.vercel.app"
 ];
 
+function isSiteSnapOwnedWebsite(value) {
+  const host = safeUrlHost(value);
+  return host === "trysitesnap.com"
+    || host.endsWith(".trysitesnap.com")
+    || host === "snapsite-preview.vercel.app"
+    || host.endsWith(".snapsite-preview.vercel.app");
+}
+
 function canonicalOfficialWebsite(value) {
   const normalized = normalizedWebUrl(value);
   if (!normalized) return "";
@@ -1043,15 +1051,17 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const facts = rawFacts(raw.fields || {});
   facts.businessName ||= text(jobFields["Business Name"]);
   if (!facts.businessName) throw new Error("Business name is missing");
+  if (isSiteSnapOwnedWebsite(facts.website)) facts.website = "";
 
   const [researchResult, stockResult] = await runStage("research", timings, () => Promise.allSettled([
-    tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Prefer official sources and direct image links.`),
+    tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Return the actual business-owned website. Exclude trysitesnap.com, SiteSnap previews and snapsite-preview.vercel.app. Prefer official sources and direct image links.`),
     pexels.search(stockSearchQuery(facts), (id.charCodeAt(id.length - 1) % 8) + 1)
   ]));
   let research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
   const suppliedOfficialWebsite = canonicalOfficialWebsite(facts.website);
-  const resolvedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+  const researchedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+  const resolvedWebsite = isSiteSnapOwnedWebsite(researchedWebsite) ? "" : researchedWebsite;
   const websiteResolvedByResearch = Boolean(resolvedWebsite && resolvedWebsite !== suppliedOfficialWebsite);
   if (resolvedWebsite) facts.website = resolvedWebsite;
   const [websiteResult] = await runStage("website_discovery", timings, () => Promise.allSettled([
@@ -1374,6 +1384,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     emailRedirected,
     draftUrl,
     deploymentId: deployment.id,
+    ...(options.testMode ? { runtimeRevision: text(process.env.VERCEL_GIT_COMMIT_SHA, "local").slice(0, 12) } : {}),
     resolvedWebsite: resolvedWebsite || null,
     websiteResolvedByResearch,
     auditUsed,

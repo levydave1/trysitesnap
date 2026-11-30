@@ -11,6 +11,7 @@ test("dashboard exposes a no-email first-sketch test backed by Claude", () => {
   assert.match(dashboardHtml, /action:'first_sketch_test'/);
   assert.match(dashboardHtml, /GENERATE_FIRST_SKETCH_TEST/);
   assert.match(dashboardHtml, /מייל: לא נשלח/);
+  assert.match(dashboardHtml, /runtimeRevision/);
   assert.match(dashboardHtml, /error\.data\?\.details/);
 });
 

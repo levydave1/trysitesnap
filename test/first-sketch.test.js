@@ -196,7 +196,8 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
   });
   deps.airtable.getRecordFromTable = async () => ({ id: "recNOPQRSTUVWXYZ1", fields: {
     "Business Name": "Medical Plan Choices", Category: "Insurance Agency", Phone: "813-314-7575",
-    Address: "801 W Bay Dr #423", City: "Largo", State: "FL", Email: "lauren@example.com"
+    Address: "801 W Bay Dr #423", City: "Largo", State: "FL", Email: "lauren@example.com",
+    Website: "https://trysitesnap.com/finalize?record_id=old-preview"
   } });
   deps.tavily.search = async () => ({
     answer: "Medical Plan Choices in Largo",
@@ -216,6 +217,7 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
   };
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
   assert.equal(result.resolvedWebsite, "https://medicareplanchoices.org/");
+  assert.notEqual(result.runtimeRevision, undefined);
   assert.match(briefInput, /Medicare Supplement Plans/);
   assert.match(briefInput, /official_website_crawl/);
   assert.deepEqual(result.brief.SERVICES, [
