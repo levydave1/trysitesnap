@@ -105,7 +105,9 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
   const rawById = new Map(rawRecords.map((record) => [record.id, record]));
   const blockedBusinessIds = new Set(generationRecords.filter((record) => {
     const fields = record.fields || {};
-    return lower(fields["Delivery Channel"]) === "instantly_reply"
+    const channel = lower(fields["Delivery Channel"]);
+    if (channel === "dashboard_test") return true;
+    return channel === "instantly_reply"
       && !["sent", "rejected", "disqualified", "blocked"].includes(lower(fields["Sketch Delivery Status"]));
   }).map((record) => linkedRecordId(record.fields?.["Business ID"])).filter(Boolean));
   const requestedRecordId = text(options.recordId);
@@ -119,11 +121,19 @@ export async function simulatePositiveReplyTest(dependencies, options = {}) {
     if (!queuedInstantlyStatus(fields["Reply Status"]) || !text(fields["Instantly Lead ID"])) return false;
     if (lower(fields["To Email"]) !== lower(leadFields.Email)) return false;
     if (!hasBusinessProfile(leadFields)) return false;
-    const decision = lower(leadFields["Lead Decision"]);
-    const verification = lower(leadFields["Email Validation Status"]);
-    return decision === "approved" || ["good", "valid", "safe"].includes(verification);
-  }).sort((a, b) => String(b.fields?.["Queued At"] || b.createdTime || "")
-    .localeCompare(String(a.fields?.["Queued At"] || a.createdTime || "")));
+    return true;
+  }).sort((a, b) => {
+    const verificationScore = (thread) => {
+      const lead = rawById.get(linkedRecordId(thread.fields?.["Business ID"]));
+      const fields = lead?.fields || {};
+      const decision = lower(fields["Lead Decision"]);
+      const verification = lower(fields["Email Validation Status"] || fields["Email Status"]);
+      return decision === "approved" || ["good", "valid", "safe"].includes(verification) ? 1 : 0;
+    };
+    return verificationScore(b) - verificationScore(a)
+      || String(b.fields?.["Queued At"] || b.createdTime || "")
+        .localeCompare(String(a.fields?.["Queued At"] || a.createdTime || ""));
+  });
   const outgoing = candidates[0];
   if (!outgoing) {
     const error = new Error("No verified Instantly lead with a usable business profile is available for a safe reply test");

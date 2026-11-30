@@ -52,7 +52,7 @@ test("dashboard overview combines Airtable history with live lead, email, and si
   assert.equal(overview.recent.leads[0].businessName, "Pending Co");
 });
 
-test("dashboard safely simulates a positive Instantly reply and redirects the sketch only to the test inbox", async () => {
+test("dashboard safely simulates a positive reply for a historical Instantly lead and redirects only to the test inbox", async () => {
   const raw = [{
     id: "recLead",
     createdTime: "2026-11-29T08:00:00Z",
@@ -61,9 +61,7 @@ test("dashboard safely simulates a positive Instantly reply and redirects the sk
       Email: "owner@ready-roofing.test",
       Website: "https://ready-roofing.test",
       Category: "Roofing",
-      "Source System": "overture",
-      "Lead Decision": "approved",
-      "Email Validation Status": "GOOD"
+      "Source System": "legacy_instantly"
     }
   }];
   const threads = [{
