@@ -1,4 +1,5 @@
 import { repairFirstSketchTest, resendFirstSketchTestEmail, runFirstSketch, runFirstSketchQueue, verifyTestOpenToken } from "../server/first-sketch.js";
+import { simulatePositiveReplyTest } from "../server/lead-dashboard.js";
 import { verifyGitHubOidcToken } from "../server/overture-handler.js";
 import { createRuntimeDependencies } from "../server/runtime.js";
 
@@ -7,6 +8,13 @@ async function authorized(request) {
   const authorization = String(request.headers?.authorization || "").trim();
   if (Boolean(secret) && authorization === `Bearer ${secret}`) return true;
   if (request.method !== "GET" || !authorization.startsWith("Bearer ")) return false;
+  if (String(request.query?.mode || "").trim() === "simulate_positive_reply_test") {
+    return verifyGitHubOidcToken(authorization.slice(7), {
+      audience: "sitesnap-reply-test",
+      workflowFiles: ["simulate-positive-reply-test.yml"],
+      allowedEvents: ["workflow_dispatch"]
+    });
+  }
   return verifyGitHubOidcToken(authorization.slice(7), {
     audience: "sitesnap-first-sketch",
     workflowFiles: ["first-sketch-queue.yml"],
@@ -70,6 +78,29 @@ export default async function firstSketchHandler(request, response) {
     return response.status(503).json({ success: false, code: "SCENARIO_04_DISABLED" });
   }
   try {
+    if (request.method === "GET" && String(request.query?.mode || "").trim() === "simulate_positive_reply_test") {
+      const runtime = createRuntimeDependencies({
+        airtable: true,
+        firstSketch: true,
+        vercelDelivery: true,
+        notifications: true
+      });
+      if (!runtime.mail) return response.status(503).json({ success: false, code: "MAIL_RELAY_NOT_CONFIGURED" });
+      const result = await simulatePositiveReplyTest({
+        config: runtime.config,
+        data: runtime.airtable,
+        tavily: runtime.tavily,
+        pexels: runtime.pexels,
+        sketchBrief: runtime.sketchBrief,
+        sketchHtml: runtime.sketchHtml,
+        sketchAudit: runtime.sketchAudit,
+        sketchVision: runtime.sketchVision,
+        vercelDelivery: runtime.vercelDelivery,
+        mail: runtime.mail
+      });
+      console.log(JSON.stringify({ event: "positive_reply_workflow_test_completed", ...result }));
+      return response.status(200).json(result);
+    }
     const dependencies = createRuntimeDependencies({
       airtable: true,
       firstSketch: true,

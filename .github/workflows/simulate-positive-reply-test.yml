@@ -26,4 +26,4 @@ jobs:
           echo "::add-mask::$token"
           curl --fail-with-body --silent --show-error --max-time 290 \
             -H "Authorization: Bearer $token" \
-            https://trysitesnap.com/api/simulate-positive-reply-test
+            "https://trysitesnap.com/api/04-first-sketch?mode=simulate_positive_reply_test"

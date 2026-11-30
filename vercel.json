@@ -49,9 +49,6 @@
     },
     "api/04-first-sketch.js": {
       "maxDuration": 300
-    },
-    "api/simulate-positive-reply-test.js": {
-      "maxDuration": 300
     }
   }
 }
