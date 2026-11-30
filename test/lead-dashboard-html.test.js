@@ -8,6 +8,8 @@ const dashboardHtml = readFileSync(new URL("../lead-dashboard.html", import.meta
 test("dashboard exposes a no-email first-sketch test backed by Claude", () => {
   assert.match(dashboardHtml, /Claude Haiku \+ Sonnet/);
   assert.match(dashboardHtml, /id="runSketchTest"/);
+  assert.match(dashboardHtml, /id="runRawSketchTest"/);
+  assert.match(dashboardHtml, /first_sketch_raw_test/);
   assert.match(dashboardHtml, /action:'first_sketch_test'/);
   assert.match(dashboardHtml, /GENERATE_FIRST_SKETCH_TEST/);
   assert.match(dashboardHtml, /מייל: לא נשלח/);
