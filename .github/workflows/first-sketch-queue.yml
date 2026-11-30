@@ -1,5 +1,7 @@
 name: Positive reply sketch queue
 
+# Push runs provide an immediate, trusted queue check after production updates.
+
 on:
   push:
     branches: [main]
