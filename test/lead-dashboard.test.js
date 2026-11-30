@@ -4,6 +4,7 @@ import { config } from "../server/config.js";
 import {
   buildDashboardOverview,
   createDashboardSession,
+  simulatePositiveReplyTest,
   verifyDashboardSession
 } from "../server/lead-dashboard.js";
 
@@ -49,4 +50,84 @@ test("dashboard overview combines Airtable history with live lead, email, and si
   assert.equal(overview.summary.queuedInInstantly, 1);
   assert.equal(overview.summary.sketches, 1);
   assert.equal(overview.recent.leads[0].businessName, "Pending Co");
+});
+
+test("dashboard safely simulates a positive Instantly reply and redirects the sketch only to the test inbox", async () => {
+  const raw = [{
+    id: "recLead",
+    createdTime: "2026-11-29T08:00:00Z",
+    fields: {
+      "Business Name": "Ready Roofing",
+      Email: "owner@ready-roofing.test",
+      Website: "https://ready-roofing.test",
+      Category: "Roofing",
+      "Source System": "overture",
+      "Lead Decision": "approved",
+      "Email Validation Status": "GOOD"
+    }
+  }];
+  const threads = [{
+    id: "recOutgoing",
+    createdTime: "2026-11-29T09:00:00Z",
+    fields: {
+      "Business ID": ["recLead"],
+      "Business Name": "Ready Roofing",
+      "To Email": "owner@ready-roofing.test",
+      Subject: "Ready Roofing website",
+      "Reply Status": "queued",
+      "Queued At": "2026-11-29T09:00:00Z",
+      "Instantly Lead ID": "instant-lead-1"
+    }
+  }];
+  const jobs = [];
+  const rawWrites = [];
+  const jobWrites = [];
+  const data = {
+    async listRecords(tableId) {
+      if (tableId === config.airtable.rawOutscraperTableId) return raw;
+      if (tableId === config.airtable.emailThreadsTableId) return threads;
+      return jobs;
+    },
+    async createRecord(tableId, fields) {
+      const record = { id: tableId === config.airtable.emailThreadsTableId ? "recIncoming" : "recTestJob", createdTime: "2026-11-29T10:00:00Z", fields };
+      if (tableId === config.airtable.emailThreadsTableId) threads.push(record);
+      else jobs.push(record);
+      return record;
+    },
+    async updateRecordInTable(tableId, id, fields) {
+      if (tableId === config.airtable.rawOutscraperTableId) rawWrites.push({ id, fields });
+      if (tableId === config.airtable.tableId) jobWrites.push({ id, fields });
+      return { id, fields };
+    }
+  };
+  let generatedJobId = "";
+  const result = await simulatePositiveReplyTest({
+    config,
+    data,
+    readMailboxSettings: async () => ({ enabled: ["sitesnap@example.com"] }),
+    mail: { async send() {} }
+  }, {
+    messageId: "sitesnap-test-reply-1",
+    now: "2026-11-29T10:00:00Z",
+    runSketch: async (recordId, dependencies, options) => {
+      generatedJobId = recordId;
+      assert.equal(options.testMode, true);
+      assert.ok(dependencies.mail);
+      return {
+        draftUrl: "https://ready-roofing-preview.vercel.app",
+        recipient: config.firstSketch.testRecipient
+      };
+    }
+  });
+
+  assert.equal(result.businessName, "Ready Roofing");
+  assert.equal(result.recipient, config.firstSketch.testRecipient);
+  assert.equal(result.emailSent, true);
+  assert.equal(generatedJobId, "recTestJob");
+  assert.equal(rawWrites.length, 0);
+  assert.equal(threads.at(-1).fields["Reply Status"], "test_positive");
+  assert.equal(threads.at(-1).fields.Classification, "test_positive");
+  assert.equal(jobs[0].fields["Customer Email"], config.firstSketch.testRecipient);
+  assert.equal(jobs[0].fields["Delivery Channel"], "dashboard_test");
+  assert.equal(jobWrites.at(-1).fields["Sketch Delivery Status"], "sent");
 });

@@ -81,7 +81,8 @@ export async function processInstantlyReply(payload, dependencies) {
     error.status = 400;
     throw error;
   }
-  const mailboxSettings = await readReplyMailboxSettings(dependencies.data, dependencies.config);
+  const mailboxSettings = dependencies.mailboxSettings
+    || await readReplyMailboxSettings(dependencies.data, dependencies.config);
   if (!mailboxSettings.enabled.includes(mailbox)) {
     return { success: true, ignored: true, reason: "mailbox_not_enabled", mailbox };
   }

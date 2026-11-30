@@ -1,11 +1,12 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   auditExistingBacklog,
   markExistingUnsentBacklog,
   prepareExistingBacklogDrafts,
   verifyExistingBacklog
 } from "./backlog-preparation.js";
-import { configureReplyMailboxes, listReplyMailboxState } from "./instantly-mailboxes.js";
+import { configureReplyMailboxes, listReplyMailboxState, readReplyMailboxSettings } from "./instantly-mailboxes.js";
+import { processInstantlyReply } from "./instantly-replies.js";
 import { createRuntimeDependencies } from "./runtime.js";
 import { runFirstSketch } from "./first-sketch.js";
 import { planSafeUnsentLeadDedupe } from "./lead-dedupe.js";
@@ -20,6 +21,37 @@ function text(value) {
 
 function lower(value) {
   return text(value).toLowerCase();
+}
+
+function linkedRecordId(value) {
+  if (Array.isArray(value)) return text(value[0]);
+  const raw = text(value);
+  if (!raw.startsWith("[")) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? text(parsed[0]) : "";
+  } catch {
+    return "";
+  }
+}
+
+function hasBusinessProfile(fields) {
+  return Boolean([
+    fields.Website,
+    fields["Company Facebook"],
+    fields["Company Instagram"],
+    fields["Company LinkedIn"],
+    fields["Company YouTube"],
+    fields.About,
+    fields.Description,
+    fields["Main Photo URL"]
+  ].some((value) => text(value)) || ((text(fields["Place ID"]) || text(fields.CID)) && (
+    text(fields.Rating) || text(fields.Reviews) || text(fields["Working Hours"]) || text(fields.Subtypes)
+  )));
+}
+
+function queuedInstantlyStatus(value) {
+  return ["queued", "sent", "delivered", "replied"].includes(lower(value));
 }
 
 function safeEqual(left, right) {
@@ -48,6 +80,166 @@ export function verifyDashboardSession(token, key, options = {}) {
     return claims.v === 1 && Number(claims.exp) > now;
   } catch {
     return false;
+  }
+}
+
+export async function simulatePositiveReplyTest(dependencies, options = {}) {
+  const { config, data } = dependencies;
+  const rawTableId = config.airtable.rawOutscraperTableId;
+  const threadTableId = config.airtable.emailThreadsTableId;
+  const jobTableId = config.airtable.tableId;
+  const [rawRecords, threadRecords, generationRecords] = await Promise.all([
+    data.listRecords(rawTableId, { fields: [
+      "Business Name", "Email", "Website", "Category", "Source System", "Lead Decision",
+      "Email Validation Status", "Email Status", "Company Facebook", "Company Instagram",
+      "Company LinkedIn", "Company YouTube", "Place ID", "CID", "About", "Description",
+      "Main Photo URL", "Rating", "Reviews", "Working Hours", "Subtypes"
+    ] }),
+    data.listRecords(threadTableId, { fields: [
+      "Business ID", "Business Name", "To Email", "Subject", "Reply Status", "Queued At", "Instantly Lead ID"
+    ] }),
+    data.listRecords(jobTableId, { fields: [
+      "Business ID", "Delivery Channel", "Sketch Delivery Status"
+    ] })
+  ]);
+  const rawById = new Map(rawRecords.map((record) => [record.id, record]));
+  const blockedBusinessIds = new Set(generationRecords.filter((record) => {
+    const fields = record.fields || {};
+    return lower(fields["Delivery Channel"]) === "instantly_reply"
+      && !["sent", "rejected", "disqualified", "blocked"].includes(lower(fields["Sketch Delivery Status"]));
+  }).map((record) => linkedRecordId(record.fields?.["Business ID"])).filter(Boolean));
+  const requestedRecordId = text(options.recordId);
+  const candidates = threadRecords.filter((thread) => {
+    const fields = thread.fields || {};
+    const businessId = linkedRecordId(fields["Business ID"]);
+    const lead = rawById.get(businessId);
+    const leadFields = lead?.fields || {};
+    if (!lead || !businessId || blockedBusinessIds.has(businessId)) return false;
+    if (requestedRecordId && businessId !== requestedRecordId) return false;
+    if (!queuedInstantlyStatus(fields["Reply Status"]) || !text(fields["Instantly Lead ID"])) return false;
+    if (lower(fields["To Email"]) !== lower(leadFields.Email)) return false;
+    if (!hasBusinessProfile(leadFields)) return false;
+    const decision = lower(leadFields["Lead Decision"]);
+    const verification = lower(leadFields["Email Validation Status"]);
+    return decision === "approved" || ["good", "valid", "safe"].includes(verification);
+  }).sort((a, b) => String(b.fields?.["Queued At"] || b.createdTime || "")
+    .localeCompare(String(a.fields?.["Queued At"] || a.createdTime || "")));
+  const outgoing = candidates[0];
+  if (!outgoing) {
+    const error = new Error("No verified Instantly lead with a usable business profile is available for a safe reply test");
+    error.code = "NO_SAFE_INSTANTLY_TEST_LEAD";
+    error.status = 409;
+    throw error;
+  }
+  const businessId = linkedRecordId(outgoing.fields?.["Business ID"]);
+  const lead = rawById.get(businessId);
+  const leadFields = lead.fields || {};
+  const mailboxState = await (dependencies.readMailboxSettings || readReplyMailboxSettings)(data, config);
+  const mailbox = lower(mailboxState.enabled[0]);
+  if (!mailbox) {
+    const error = new Error("No reply mailbox is enabled");
+    error.code = "NO_ENABLED_REPLY_MAILBOX";
+    error.status = 409;
+    throw error;
+  }
+
+  const messageId = text(options.messageId) || `sitesnap-dashboard-test-${randomUUID()}`;
+  const now = text(options.now) || new Date().toISOString();
+  const simulatedData = new Proxy(data, {
+    get(target, property) {
+      if (property === "updateRecordInTable") {
+        return async (tableId, recordId, fields) => {
+          if (tableId === rawTableId) return { id: recordId, fields, simulated: true };
+          return target.updateRecordInTable(tableId, recordId, fields);
+        };
+      }
+      if (property === "createRecord") {
+        return async (tableId, fields) => {
+          if (tableId === threadTableId && lower(fields.Direction) === "incoming") {
+            return target.createRecord(tableId, {
+              ...fields,
+              Subject: `[TEST] ${text(fields.Subject)}`,
+              "Reply Status": "test_positive",
+              Classification: "test_positive",
+              "Classification Reason": "simulated_positive_reply"
+            });
+          }
+          if (tableId === jobTableId) {
+            return target.createRecord(tableId, {
+              ...fields,
+              "Customer Email": config.firstSketch.testRecipient,
+              "Generation Status": "TEST - Simulated Positive Reply",
+              "Delivery Channel": "dashboard_test",
+              "Sketch Delivery Status": "pending_test"
+            });
+          }
+          return target.createRecord(tableId, fields);
+        };
+      }
+      const value = target[property];
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  });
+  const reply = await processInstantlyReply({
+    event_type: "reply_received",
+    email_account: mailbox,
+    lead_email: lower(leadFields.Email),
+    email_id: messageId,
+    reply_subject: `Re: ${text(outgoing.fields?.Subject || "website sketch")}`,
+    reply_text: "Yes, please send the sketch.",
+    timestamp: now
+  }, { config, data: simulatedData, mailboxSettings: mailboxState });
+  if (!reply.sketchQueued || !reply.generationRecordId) {
+    const error = new Error("The simulated positive reply did not create a sketch job");
+    error.code = "SIMULATED_REPLY_NOT_QUEUED";
+    throw error;
+  }
+
+  try {
+    const generated = await (options.runSketch || runFirstSketch)(reply.generationRecordId, {
+      config,
+      airtable: data,
+      tavily: dependencies.tavily,
+      pexels: dependencies.pexels,
+      sketchBrief: dependencies.sketchBrief,
+      sketchHtml: dependencies.sketchHtml,
+      sketchAudit: dependencies.sketchAudit,
+      sketchVision: dependencies.sketchVision,
+      vercelDelivery: dependencies.vercelDelivery,
+      mail: dependencies.mail
+    }, { testMode: true });
+    if (generated.disqualified || !generated.draftUrl || generated.recipient !== config.firstSketch.testRecipient) {
+      const error = new Error(generated.disqualified
+        ? `Selected lead was disqualified: ${text(generated.reason) || "unknown reason"}`
+        : "The sketch test did not finish with a draft and delivery to the approved test inbox");
+      error.code = generated.disqualified ? "TEST_LEAD_DISQUALIFIED" : "TEST_SKETCH_NOT_DELIVERED";
+      throw error;
+    }
+    await data.updateRecordInTable(jobTableId, reply.generationRecordId, {
+      "Generation Status": "TEST - Simulated Reply Completed",
+      "Sketch Delivery Status": "sent",
+      "Draft Site URL": generated.draftUrl,
+      "Test Recipient": config.firstSketch.testRecipient,
+      "Test Completed At": new Date().toISOString()
+    });
+    return {
+      success: true,
+      simulated: true,
+      businessId,
+      businessName: text(leadFields["Business Name"]),
+      recipient: config.firstSketch.testRecipient,
+      incomingThreadId: reply.incomingThreadId,
+      generationRecordId: reply.generationRecordId,
+      draftUrl: generated.draftUrl,
+      emailSent: generated.recipient === config.firstSketch.testRecipient
+    };
+  } catch (error) {
+    await data.updateRecordInTable(jobTableId, reply.generationRecordId, {
+      "Generation Status": "TEST - Simulated Reply Failed",
+      "Sketch Delivery Status": "blocked",
+      "Error Log": text(error.message).slice(0, 1000)
+    });
+    throw error;
   }
 }
 
@@ -382,6 +574,32 @@ export async function leadDashboardHandler(request, response) {
         dryRun
       });
       console.log(JSON.stringify({ event: "existing_backlog_drafts_completed", ...result, results: undefined }));
+      return response.status(200).json(result);
+    }
+    if (request.method === "POST" && action === "simulate_positive_reply_test") {
+      if (request.body?.confirm !== "SIMULATE_POSITIVE_REPLY_TEST") {
+        return response.status(400).json({ success: false, code: "SIMULATED_REPLY_CONFIRMATION_REQUIRED" });
+      }
+      const runtime = createRuntimeDependencies({
+        airtable: true,
+        firstSketch: true,
+        vercelDelivery: true,
+        notifications: true
+      });
+      if (!runtime.mail) return response.status(503).json({ success: false, code: "MAIL_RELAY_NOT_CONFIGURED" });
+      const result = await simulatePositiveReplyTest({
+        config: runtime.config,
+        data: runtime.airtable,
+        tavily: runtime.tavily,
+        pexels: runtime.pexels,
+        sketchBrief: runtime.sketchBrief,
+        sketchHtml: runtime.sketchHtml,
+        sketchAudit: runtime.sketchAudit,
+        sketchVision: runtime.sketchVision,
+        vercelDelivery: runtime.vercelDelivery,
+        mail: runtime.mail
+      }, { recordId: request.body?.record_id });
+      console.log(JSON.stringify({ event: "positive_reply_dashboard_test_completed", ...result }));
       return response.status(200).json(result);
     }
     if (request.method === "POST" && action === "first_sketch_test") {
