@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { config } from "../server/config.js";
-import { repairFirstSketchTest, runFirstSketch, verifyTestOpenToken } from "../server/first-sketch.js";
+import {
+  repairFirstSketchTest,
+  resolveOfficialWebsiteFromResearch,
+  runFirstSketch,
+  verifyTestOpenToken
+} from "../server/first-sketch.js";
 
 process.env.LOCAL_TELEGRAM_RELAY_SECRET ||= "test-relay-secret";
 
@@ -120,6 +125,34 @@ test("04 allows a direct website lead without a separate public profile", async 
   assert.equal(result.disqualified, undefined);
   assert.equal(deps.calls.deployments.length, 1);
   assert.equal(deps.calls.mail.length, 1);
+});
+
+test("04 promotes a Tavily result to the official website only when it matches the business", () => {
+  const facts = {
+    businessName: "Medical Plan Choices",
+    city: "Largo",
+    state: "FL",
+    phone: "813-314-7575",
+    website: ""
+  };
+  const research = {
+    results: [
+      {
+        title: "Medical Plan Choices Insurance Agency | BBB",
+        url: "https://www.bbb.org/us/fl/largo/profile/example",
+        content: "Medical Plan Choices, Largo FL, 813-314-7575"
+      },
+      {
+        title: "Medical Plan Choices",
+        url: "https://medicareplanchoices.org/contact?source=search",
+        content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
+      }
+    ]
+  };
+  assert.equal(resolveOfficialWebsiteFromResearch(facts, research), "https://medicareplanchoices.org/");
+  assert.equal(resolveOfficialWebsiteFromResearch(facts, {
+    results: [{ title: "Another Agency", url: "https://unrelated.example", content: "Miami insurance" }]
+  }), "");
 });
 
 test("04 disqualifies a sourced lead with no usable business profile before AI, deploy or email", async () => {

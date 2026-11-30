@@ -75,10 +75,11 @@ test("Overture ingestion stores qualified leads as pending and never as sendable
   assert.equal(fields["Lead Status"], "enriched");
   assert.equal(fields["Lead Decision Reason"], "PENDING_EXTERNAL_VERIFICATION");
   assert.deepEqual(JSON.parse(fields["Social Profiles JSON"]), ["https://facebook.com/reliableroof"]);
+  assert.equal(fields["Company Facebook"], "https://facebook.com/reliableroof");
   assert.equal(writes[0].options.skipConflicts, true);
 });
 
-test("Overture rejects a phone-only listing with no website, social profile or business description", async () => {
+test("Overture rejects a listing with no mineable website or social profile", async () => {
   const writes = [];
   const sparse = { ...samplePlace, websites: [], socials: [] };
   const result = await ingestOverturePlaces([sparse], {
@@ -91,9 +92,46 @@ test("Overture rejects a phone-only listing with no website, social profile or b
 
   assert.equal(result.accepted, 0);
   assert.equal(result.rejectedStored, 1);
-  assert.equal(result.rejectionCounts.INSUFFICIENT_BUSINESS_PROFILE, 1);
+  assert.equal(result.rejectionCounts.NO_MINEABLE_WEB_PRESENCE, 1);
   assert.equal(writes[0]["Lead Decision"], "rejected");
-  assert.equal(writes[0]["Lead Rejection Reason"], "INSUFFICIENT_BUSINESS_PROFILE");
+  assert.equal(writes[0]["Lead Rejection Reason"], "NO_MINEABLE_WEB_PRESENCE");
+});
+
+test("Overture does not treat a generic description as mineable web presence", async () => {
+  const writes = [];
+  const descriptionOnly = {
+    ...samplePlace,
+    websites: [],
+    socials: [],
+    description: "Independent roofing contractor serving the local area."
+  };
+  const result = await ingestOverturePlaces([descriptionOnly], {
+    config,
+    data: {
+      async listRecords() { return []; },
+      async createRecords(tableId, records) { writes.push(...records); return records.map((_, index) => ({ id: `rec${index}` })); }
+    }
+  }, { dns, now: new Date("2026-11-24T08:00:00Z") });
+
+  assert.equal(result.accepted, 0);
+  assert.equal(result.rejectionCounts.NO_MINEABLE_WEB_PRESENCE, 1);
+  assert.equal(writes[0]["Lead Rejection Reason"], "NO_MINEABLE_WEB_PRESENCE");
+});
+
+test("Overture keeps a business without a website when it has a mineable social presence", async () => {
+  const writes = [];
+  const socialOnly = { ...samplePlace, websites: [] };
+  const result = await ingestOverturePlaces([socialOnly], {
+    config,
+    data: {
+      async listRecords() { return []; },
+      async createRecords(tableId, records) { writes.push(...records); return records.map((_, index) => ({ id: `rec${index}` })); }
+    }
+  }, { dns, now: new Date("2026-11-24T08:00:00Z") });
+
+  assert.equal(result.accepted, 1);
+  assert.equal(writes[0].Website, "");
+  assert.equal(writes[0]["Company Facebook"], "https://facebook.com/reliableroof");
 });
 
 test("businesses without email are retained as candidates for later enrichment", async () => {

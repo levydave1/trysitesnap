@@ -83,6 +83,25 @@ function websiteKind(website) {
   }
 }
 
+function socialProfileFields(socials = []) {
+  const fields = {};
+  for (const value of socials) {
+    const url = normalizedWebsite(value);
+    if (!url) continue;
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "facebook.com" || host.endsWith(".facebook.com")) fields["Company Facebook"] ||= url;
+    else if (host === "instagram.com" || host.endsWith(".instagram.com")) fields["Company Instagram"] ||= url;
+    else if (host === "linkedin.com" || host.endsWith(".linkedin.com")) fields["Company LinkedIn"] ||= url;
+    else if (host === "youtube.com" || host.endsWith(".youtube.com")) fields["Company YouTube"] ||= url;
+  }
+  return fields;
+}
+
+function hasMineableWebPresence(place) {
+  return websiteKind(place.website) !== "missing"
+    || place.socials.some((value) => Boolean(normalizedWebsite(value)));
+}
+
 function emailDomain(email) {
   return text(email).toLowerCase().split("@")[1] || "";
 }
@@ -126,7 +145,7 @@ export function normalizeOverturePlace(place) {
   const category = text(place.category || taxonomy.primary || place.primary_category);
   const emails = stringValues(place.emails || place.email).map((email) => email.toLowerCase());
   const websites = stringValues(place.websites || place.website).map(normalizedWebsite).filter(Boolean);
-  const socials = stringValues(place.socials || place.social);
+  const socials = stringValues(place.socials || place.social).map(normalizedWebsite).filter(Boolean);
   const country = text(place.country || address.country || address.country_code).toUpperCase();
   const normalized = {
     id: text(place.id || place.place_id),
@@ -186,9 +205,9 @@ export function scoreOvertureLead(place, emailCheck = { valid: false }) {
   score += Math.round(Math.min(1, Math.max(0, place.confidence)) * 15);
   if (place.emails.length) score += 20;
   if (emailCheck.valid) score += 10;
-  if (websiteType === "missing" || websiteType === "social") score += 10;
+  if ((websiteType === "missing" && place.socials.length) || websiteType === "social") score += 10;
   else if (websiteType === "hosted_builder") score += 8;
-  else score += 4;
+  else if (websiteType === "owned") score += 4;
   if (place.phone) score += 5;
   if (place.address || (place.city && place.state)) score += 8;
   if (place.socials.length) score += 4;
@@ -220,8 +239,8 @@ export function overturePlaceEligibility(place, emailCheck, score, options = {})
   const businessDecision = overtureBusinessEligibility(place);
   if (!businessDecision.eligible) return businessDecision;
   if (!emailCheck.valid) return { eligible: false, reason: emailCheck.reason };
-  if (!place.website && !place.socials.length && !place.description) {
-    return { eligible: false, reason: "INSUFFICIENT_BUSINESS_PROFILE" };
+  if (!hasMineableWebPresence(place)) {
+    return { eligible: false, reason: "NO_MINEABLE_WEB_PRESENCE" };
   }
   if (score < minimumScore) return { eligible: false, reason: "LOW_SCORE" };
   return { eligible: true, reason: "PENDING_EXTERNAL_VERIFICATION" };
@@ -253,6 +272,7 @@ function fieldsForOvertureLead(place, email, emailCheck, score, { runName, now }
     Phone: place.phone,
     "About JSON": JSON.stringify({ description: place.description, socials: place.socials }),
     "Social Profiles JSON": JSON.stringify(place.socials),
+    ...socialProfileFields(place.socials),
     "Email Validation Status": "PENDING_EXTERNAL_VERIFICATION",
     "Email Validation Provider": "",
     "Email Validation Checked At": "",
@@ -300,6 +320,7 @@ function fieldsForCandidate(place, emailCheck, score, reason, { runName, now }) 
     Phone: place.phone,
     "About JSON": JSON.stringify({ description: place.description, socials: place.socials }),
     "Social Profiles JSON": JSON.stringify(place.socials),
+    ...socialProfileFields(place.socials),
     "Email Validation Status": "NOT_CHECKED",
     "Email Validation Provider": "",
     "Email Validation Checked At": "",

@@ -51,6 +51,43 @@ function stringList(value) {
   return raw.split(/[\n,;|]+/).map((item) => text(item)).filter(Boolean);
 }
 
+function jsonObject(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  const raw = text(value);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function normalizedWebUrl(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function socialProfiles(fields) {
+  const about = jsonObject(fields["About JSON"]);
+  return [
+    fields["Company Facebook"], fields["Company Instagram"], fields["Company LinkedIn"], fields["Company YouTube"],
+    ...stringList(fields["Social Profiles JSON"]),
+    ...stringList(about.socials)
+  ].map(normalizedWebUrl).filter(Boolean);
+}
+
+function socialProfileForHost(profiles, hostPart) {
+  return profiles.find((value) => safeUrlHost(value) === hostPart || safeUrlHost(value).endsWith(`.${hostPart}`)) || "";
+}
+
 function stripHtml(value) {
   return text(value).replace(/^```html\s*/i, "").replace(/\s*```$/i, "");
 }
@@ -375,6 +412,8 @@ export function verifyTestOpenToken({ secret, recordId, businessName, expiresAt,
 }
 
 function rawFacts(fields) {
+  const profiles = socialProfiles(fields);
+  const about = jsonObject(fields["About JSON"]);
   return {
     businessName: text(fields["Business Name"]),
     category: text(fields.Category || fields.Type),
@@ -394,15 +433,15 @@ function rawFacts(fields) {
     source: text(fields["Source System"] || fields["Lead Source"]),
     placeId: text(fields["Place ID"] || fields["Google ID"]),
     cid: text(fields.CID),
-    facebook: text(fields["Company Facebook"]),
-    instagram: text(fields["Company Instagram"]),
-    linkedin: text(fields["Company LinkedIn"]),
-    youtube: text(fields["Company YouTube"]),
+    facebook: text(fields["Company Facebook"]) || socialProfileForHost(profiles, "facebook.com"),
+    instagram: text(fields["Company Instagram"]) || socialProfileForHost(profiles, "instagram.com"),
+    linkedin: text(fields["Company LinkedIn"]) || socialProfileForHost(profiles, "linkedin.com"),
+    youtube: text(fields["Company YouTube"]) || socialProfileForHost(profiles, "youtube.com"),
     bookingAppointmentLink: text(fields["Booking Appointment Link"]),
     reservationLinks: text(fields["Reservation Links"]),
     menuLink: text(fields["Menu Link"]),
     orderLinks: text(fields["Order Links"]),
-    about: text(fields.About || fields["About JSON"] || fields.Description || fields["Website Description"]),
+    about: text(fields.About || about.description || fields.Description || fields["Website Description"]),
     workingHours: fields["Working Hours"] || fields["Working Hours JSON"] || fields["Working hours"] || ""
   };
 }
@@ -435,6 +474,33 @@ function researchResultMatchesBusiness(item, facts) {
 
 function matchedResearchResults(research, facts) {
   return (research?.results || []).filter((item) => researchResultMatchesBusiness(item, facts));
+}
+
+const NON_OFFICIAL_WEBSITE_HOSTS = [
+  "facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com", "x.com", "twitter.com",
+  "yelp.com", "bbb.org", "yellowpages.com", "mapquest.com", "nextdoor.com", "angi.com", "homeadvisor.com",
+  "thumbtack.com", "tripadvisor.com", "bizprofile.net", "beforeinsuranceusa.com", "usabusinesssearch.com"
+];
+
+function canonicalOfficialWebsite(value) {
+  const normalized = normalizedWebUrl(value);
+  if (!normalized) return "";
+  const url = new URL(normalized);
+  const host = safeUrlHost(normalized);
+  if (NON_OFFICIAL_WEBSITE_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`))) return "";
+  if ((host === "google.com" || host.endsWith(".google.com")) && /^\/maps(?:\/|$)/i.test(url.pathname)) return "";
+  if (/\.(?:pdf|jpe?g|png|gif|webp|svg|docx?|xlsx?)(?:$|[?#])/i.test(url.pathname)) return "";
+  return `${url.origin}/`;
+}
+
+export function resolveOfficialWebsiteFromResearch(facts, research) {
+  const supplied = canonicalOfficialWebsite(facts?.website);
+  if (supplied) return supplied;
+  for (const result of matchedResearchResults(research, facts || {})) {
+    const candidate = canonicalOfficialWebsite(result?.url);
+    if (candidate) return candidate;
+  }
+  return "";
 }
 
 function businessEvidence(facts, research, websiteCandidates = []) {
@@ -923,15 +989,20 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   const facts = rawFacts(raw.fields || {});
   facts.businessName ||= text(jobFields["Business Name"]);
   if (!facts.businessName) throw new Error("Business name is missing");
-  const siteFacts = publicFacts(facts, config.firstSketch.testRecipient);
 
-  const [researchResult, stockResult, websiteResult] = await runStage("research", timings, () => Promise.allSettled([
+  const [researchResult, stockResult] = await runStage("research", timings, () => Promise.allSettled([
     tavily.search(`Official website, portfolio, customer reviews and professional assets for ${facts.businessName} (${facts.category}) in ${facts.address || `${facts.city}, ${facts.state}`}. Prefer official sources and direct image links.`),
-    pexels.search(stockSearchQuery(facts), (id.charCodeAt(id.length - 1) % 8) + 1),
-    discoverWebsiteImageCandidates(facts.website)
+    pexels.search(stockSearchQuery(facts), (id.charCodeAt(id.length - 1) % 8) + 1)
   ]));
   const research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
+  const suppliedOfficialWebsite = canonicalOfficialWebsite(facts.website);
+  const resolvedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+  const websiteResolvedByResearch = Boolean(resolvedWebsite && resolvedWebsite !== suppliedOfficialWebsite);
+  if (resolvedWebsite) facts.website = resolvedWebsite;
+  const [websiteResult] = await runStage("website_discovery", timings, () => Promise.allSettled([
+    resolvedWebsite ? discoverWebsiteImageCandidates(resolvedWebsite) : Promise.resolve([])
+  ]));
   const websiteCandidates = websiteResult.status === "fulfilled" ? websiteResult.value : [];
   const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected";
   const evidence = businessEvidence(facts, research, websiteCandidates);
@@ -965,12 +1036,27 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       emailRedirected: false,
       draftUrl: null,
       deploymentId: null,
+      resolvedWebsite: resolvedWebsite || null,
+      websiteResolvedByResearch,
       researchFallbackUsed,
       airtableUpdated: !options.testMode,
       notificationSent: false,
       timings
     };
   }
+  if (websiteResolvedByResearch && !options.testMode && typeof airtable.updateRecordInTable === "function") {
+    await runStage("website_resolution_update", timings, () => airtable.updateRecordInTable(
+      config.airtable.rawOutscraperTableId,
+      businessId,
+      {
+        Website: resolvedWebsite,
+        "Website Assessment": "resolved_official",
+        "Website Resolution Source": "tavily",
+        "Website Resolved At": new Date().toISOString()
+      }
+    ));
+  }
+  const siteFacts = publicFacts(facts, config.firstSketch.testRecipient);
   const imageCandidates = buildImageCandidates({ facts: siteFacts, research, stock, websiteCandidates });
   const candidatesToAnalyze = visionCandidates(imageCandidates, 8);
   let visionProviderFailed = false;
@@ -980,7 +1066,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       vision = await runStage("image_vision", timings, () => sketchVision.analyze({
         businessName: facts.businessName,
         category: facts.category,
-        website: facts.website,
+        website: resolvedWebsite || facts.website,
         candidates: candidatesToAnalyze
       }));
     } catch {
@@ -1213,6 +1299,8 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
     emailRedirected,
     draftUrl,
     deploymentId: deployment.id,
+    resolvedWebsite: resolvedWebsite || null,
+    websiteResolvedByResearch,
     auditUsed,
     fallbackUsed,
     researchFallbackUsed,
