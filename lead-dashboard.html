@@ -124,7 +124,7 @@
     const state={overview:null,section:'overview',tableOffset:0,tableLimit:20,verificationResults:null};
     const $=id=>document.getElementById(id);
     const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-    const safeUrl=value=>{try{const u=new URL(String(value||''),location.origin);return /^https?:$/.test(u.protocol)?u.href:''}catch{return''}};
+    const safeUrl=value=>{if(!value)return'';try{const u=new URL(String(value),location.origin);return /^https?:$/.test(u.protocol)?u.href:''}catch{return''}};
     const fmt=value=>new Intl.NumberFormat('he-IL').format(Number(value)||0);
     const date=value=>{if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('he-IL',{dateStyle:'short',timeStyle:'short'}).format(d):value};
     const label=value=>({candidate:'מועמד להעשרה',enriched:'מועשר',pending_enrichment:'ממתין להעשרה',pending_verification:'ממתין לאימות',found:'נמצא מייל',not_found:'לא נמצא מייל',duplicate_email:'מייל כפול',error:'שגיאה זמנית',approved:'מאושר',rejected:'נדחה',queued:'נטען ל‑Instantly',sent:'נשלח',deliverable:'תקין',GOOD:'תקין',PENDING_EXTERNAL_VERIFICATION:'ממתין לאימות','לא מסווג':'ללא סטטוס',overture:'Overture',outscraper:'Outscraper',website:'האתר'}[value]||value||'—');

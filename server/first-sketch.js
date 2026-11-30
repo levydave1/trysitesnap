@@ -1067,7 +1067,24 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   let research = researchResult.status === "fulfilled" ? researchResult.value : { results: [], images: [] };
   const stock = stockResult.status === "fulfilled" ? stockResult.value : { photos: [] };
   const suppliedOfficialWebsite = canonicalOfficialWebsite(facts.website);
-  const researchedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+  let researchedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+  let targetedWebsiteLookupFailed = false;
+  if (!researchedWebsite) {
+    try {
+      const targetedResearch = await runStage("official_site_lookup", timings, () => tavily.search(
+        `Find the official business-owned website for "${facts.businessName}" in ${facts.city}, ${facts.state}, phone ${facts.phone}. Exclude directories, enrollment vendors, trysitesnap.com, SiteSnap previews and snapsite-preview.vercel.app. Return the official website as the strongest result.`
+      ));
+      research = {
+        ...research,
+        answer: text(targetedResearch?.answer) || text(research?.answer),
+        results: [...(targetedResearch?.results || []), ...(research?.results || [])],
+        images: [...(targetedResearch?.images || []), ...(research?.images || [])]
+      };
+      researchedWebsite = resolveOfficialWebsiteFromResearch(facts, research);
+    } catch {
+      targetedWebsiteLookupFailed = true;
+    }
+  }
   const resolvedWebsite = isSiteSnapOwnedWebsite(researchedWebsite) ? "" : researchedWebsite;
   const websiteResolvedByResearch = Boolean(resolvedWebsite && resolvedWebsite !== suppliedOfficialWebsite);
   if (resolvedWebsite) facts.website = resolvedWebsite;
@@ -1096,7 +1113,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
       ]
     };
   }
-  const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected";
+  const researchFallbackUsed = researchResult.status === "rejected" || stockResult.status === "rejected" || websiteResult.status === "rejected" || targetedWebsiteLookupFailed;
   const evidence = businessEvidence(facts, research, websiteCandidates);
   if (!evidence.eligible) {
     const rejectedAt = new Date().toISOString();

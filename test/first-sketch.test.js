@@ -173,6 +173,7 @@ test("04 promotes a Tavily result to the official website only when it matches t
 
 test("04 mines resolved official-site copy for the brief and excludes unrelated Tavily images", async () => {
   let briefInput = "";
+  let tavilyCalls = 0;
   const deps = dependencies({
     websiteDiscovery: async () => ({
       images: [{
@@ -200,15 +201,23 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
     Address: "801 W Bay Dr #423", City: "Largo", State: "FL", Email: "lauren@example.com",
     Website: "https://trysitesnap.com/finalize?record_id=old-preview"
   } });
-  deps.tavily.search = async () => ({
-    answer: "Medical Plan Choices in Largo",
-    images: ["https://www.sunfireinc.com/unrelated-community-event.webp"],
-    results: [{
-      title: "Medical Plan Choices",
-      url: "https://medicareplanchoices.org/contact",
-      content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
-    }]
-  });
+  deps.tavily.search = async () => {
+    tavilyCalls += 1;
+    if (tavilyCalls === 1) return {
+      answer: "",
+      images: ["https://www.sunfireinc.com/unrelated-community-event.webp"],
+      results: [{ title: "Medical Plan Choices Preview", url: "https://trysitesnap.com/preview", content: "Medical Plan Choices in Largo, FL." }]
+    };
+    return {
+      answer: "Medical Plan Choices in Largo",
+      images: [],
+      results: [{
+        title: "Medical Plan Choices",
+        url: "https://medicareplanchoices.org/contact",
+        content: "Medical Plan Choices in Largo, FL. Call 813-314-7575."
+      }]
+    };
+  };
   deps.sketchBrief.generate = async ({ user }) => {
     briefInput = user;
     return JSON.stringify({
@@ -218,6 +227,7 @@ test("04 mines resolved official-site copy for the brief and excludes unrelated 
   };
   const result = await runFirstSketch("recABCDEFGHIJKLMN", deps, { testMode: true, skipEmail: true });
   assert.equal(result.resolvedWebsite, "https://medicareplanchoices.org/");
+  assert.equal(tavilyCalls, 2);
   assert.notEqual(result.runtimeRevision, undefined);
   assert.equal(result.websiteDiagnostics.suppliedRejectedAsSiteSnap, true);
   assert.equal(result.websiteDiagnostics.researchedRejectedAsSiteSnap, false);
