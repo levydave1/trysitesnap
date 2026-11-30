@@ -9,7 +9,8 @@ async function authorized(request) {
   if (request.method !== "GET" || !authorization.startsWith("Bearer ")) return false;
   return verifyGitHubOidcToken(authorization.slice(7), {
     audience: "sitesnap-first-sketch",
-    workflowFiles: ["first-sketch-queue.yml"]
+    workflowFiles: ["first-sketch-queue.yml"],
+    allowedEvents: ["push", "schedule", "workflow_dispatch"]
   });
 }
 

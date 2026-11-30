@@ -1,6 +1,13 @@
 name: Positive reply sketch queue
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/first-sketch-queue.yml"
+      - "api/04-first-sketch.js"
+      - "server/first-sketch.js"
+      - "server/overture-handler.js"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:

@@ -34,11 +34,14 @@ export async function verifyGitHubOidcToken(token, options = {}) {
     const workflowFiles = Array.isArray(options.workflowFiles) && options.workflowFiles.length
       ? options.workflowFiles.map(text).filter(Boolean)
       : ["overture-leads.yml"];
+    const allowedEvents = Array.isArray(options.allowedEvents) && options.allowedEvents.length
+      ? options.allowedEvents.map(text).filter(Boolean)
+      : ["workflow_dispatch", "schedule"];
     if (!audienceMatches(claims.aud, expectedAudience)) return false;
     if (claims.repository !== "levydave1/trysitesnap") return false;
     if (claims.ref !== "refs/heads/main") return false;
     const workflowRef = text(claims.workflow_ref);
-    const regularWorkflow = ["workflow_dispatch", "schedule"].includes(claims.event_name)
+    const regularWorkflow = allowedEvents.includes(claims.event_name)
       && workflowFiles.some((file) => workflowRef.endsWith(`/.github/workflows/${file}@refs/heads/main`));
     if (!regularWorkflow) return false;
     if (!Number.isFinite(Number(claims.exp)) || nowSeconds >= Number(claims.exp)) return false;
