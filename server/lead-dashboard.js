@@ -458,7 +458,12 @@ export async function buildDashboardOverview(data, config) {
   const verification = countBy(rawRecords, "Email Validation Status");
   const threadStatus = countBy(threadRecords, "Reply Status");
   const generationStatus = countBy(generationRecords, "Generation Status");
-  const pending = rawRecords.filter((record) => lower(record.fields?.["Lead Decision"]) === "pending_verification").length;
+  const websiteQualityEligibleDecisions = new Set(["eligible", "profile_only_eligible"]);
+  const pending = rawRecords.filter((record) => {
+    if (lower(record.fields?.["Lead Decision"]) !== "pending_verification") return false;
+    if (lower(record.fields?.["Source System"]) !== "overture") return true;
+    return websiteQualityEligibleDecisions.has(lower(record.fields?.["Website Quality Decision"]));
+  }).length;
   const candidates = rawRecords.filter((record) => lower(record.fields?.["Lead Status"]) === "candidate").length;
   const emailsFound = rawRecords.filter((record) => lower(record.fields?.["Email Enrichment Status"]) === "found").length;
   const emailsNotFound = rawRecords.filter((record) => lower(record.fields?.["Email Enrichment Status"]) === "not_found").length;
@@ -468,6 +473,7 @@ export async function buildDashboardOverview(data, config) {
   const sketches = generationRecords.filter((record) => text(record.fields?.["Draft Site URL"] || record.fields?.["Generated Site URL"])).length;
   const websiteQualityEligible = rawRecords.filter((record) => ["eligible", "profile_only_eligible"].includes(lower(record.fields?.["Website Quality Decision"]))).length;
   const websiteQualityRejected = rawRecords.filter((record) => lower(record.fields?.["Website Quality Decision"]) === "rejected").length;
+  const websiteQualityPending = rawRecords.filter((record) => lower(record.fields?.["Source System"]) === "overture" && lower(record.fields?.["Lead Decision"]) === "pending_verification" && !text(record.fields?.["Website Quality Decision"])).length;
   const websiteQualityAiCostUsd = rawRecords.reduce((sum, record) => sum + (Number(record.fields?.["Website Quality AI Cost USD"]) || 0), 0);
 
   return {
@@ -482,6 +488,7 @@ export async function buildDashboardOverview(data, config) {
       emailsNotFound,
       websiteQualityEligible,
       websiteQualityRejected,
+      websiteQualityPending,
       websiteQualityAiCostUsd: Number(websiteQualityAiCostUsd.toFixed(6)),
       pendingVerification: pending,
       approved,

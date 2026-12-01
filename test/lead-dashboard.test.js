@@ -63,7 +63,7 @@ test("dashboard overview combines Airtable history with live lead, email, and si
     async listTables() { return tables; },
     async listRecords(tableId) {
       if (tableId === config.airtable.rawOutscraperTableId) return [
-        { id: "recPending", createdTime: "2026-11-24T10:00:00Z", fields: { "Business Name": "Pending Co", "Source System": "overture", "Lead Decision": "pending_verification", "Email Validation Status": "PENDING_EXTERNAL_VERIFICATION" } },
+        { id: "recPending", createdTime: "2026-11-24T10:00:00Z", fields: { "Business Name": "Pending Co", "Source System": "overture", "Lead Decision": "pending_verification", "Email Validation Status": "PENDING_EXTERNAL_VERIFICATION", "Website Quality Decision": "eligible", "Website Quality AI Cost USD": 0.00031 } },
         { id: "recApproved", createdTime: "2026-11-23T10:00:00Z", fields: { "Business Name": "Approved Co", "Source System": "outscraper", "Lead Decision": "approved", "Email Validation Status": "GOOD" } }
       ];
       if (tableId === config.airtable.emailThreadsTableId) return [
@@ -79,6 +79,8 @@ test("dashboard overview combines Airtable history with live lead, email, and si
   assert.equal(overview.summary.importedFromAirtable, 10267);
   assert.equal(overview.summary.managedLocally, 52);
   assert.equal(overview.summary.pendingVerification, 1);
+  assert.equal(overview.summary.websiteQualityEligible, 1);
+  assert.equal(overview.summary.websiteQualityPending, 0);
   assert.equal(overview.summary.candidates, 0);
   assert.equal(overview.summary.approved, 1);
   assert.equal(overview.summary.queuedInInstantly, 1);
