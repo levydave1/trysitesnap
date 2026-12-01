@@ -75,7 +75,7 @@ export async function authorizedOvertureRequest(request) {
   const token = authorization.slice(7);
   if (secret && token === secret) return true;
   return verifyGitHubOidcToken(token, {
-    workflowFiles: ["overture-leads.yml", "cold-outreach.yml"]
+    workflowFiles: ["overture-leads.yml", "cold-outreach.yml", "backlog-launch.yml"]
   });
 }
 

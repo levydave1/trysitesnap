@@ -41,10 +41,6 @@ on:
         required: true
         default: false
         type: boolean
-      site_quality_scope:
-        description: Website-quality population: overture or backlog
-        required: true
-        default: "overture"
       verification_limit:
         description: Maximum pending leads to inspect with MillionVerifier (1-100)
         required: true
@@ -167,7 +163,7 @@ jobs:
         env:
           SITE_QUALITY_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           SITE_QUALITY_LIMIT: ${{ inputs.verification_limit || '100' }}
-          SITE_QUALITY_SCOPE: ${{ inputs.site_quality_scope || 'overture' }}
+          SITE_QUALITY_SCOPE: ${{ inputs.site_quality_only == true && 'backlog' || 'overture' }}
         shell: bash
         run: |
           token="$(curl --fail --silent --show-error \
