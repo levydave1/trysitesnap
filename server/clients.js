@@ -717,8 +717,8 @@ export function createClaudeSiteAuditClient({ apiKey, model, timeoutMs, fetchImp
             type: "object",
             properties: {
               classification: { type: "string", enum: ["weak", "average", "strong"] },
-              visualScore: { type: "integer", minimum: 0, maximum: 100 },
-              confidence: { type: "integer", minimum: 0, maximum: 100 },
+              visualScore: { type: "integer" },
+              confidence: { type: "integer" },
               criticalIssue: { type: "boolean" },
               summary: { type: "string" }
             },

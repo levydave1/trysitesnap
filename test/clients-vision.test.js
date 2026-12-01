@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClaudeVisionClient } from "../server/clients.js";
+import { createClaudeSiteAuditClient, createClaudeVisionClient } from "../server/clients.js";
 
 function response(status, payload) {
   return new Response(JSON.stringify(payload), {
@@ -63,4 +63,19 @@ test("Claude vision still reports a full provider failure when no image can be a
   await assert.rejects(() => client.analyze({
     candidates: [{ id: "image_01", url: "https://images.example/bad.jpg", source: "existing_website" }]
   }), /failed for every candidate/i);
+});
+
+test("Claude site audit uses Haiku-compatible structured output and returns usage", async () => {
+  let request;
+  const client = createClaudeSiteAuditClient({
+    apiKey: "test", model: "claude-haiku-5-5", timeoutMs: 1000,
+    fetchImpl: async (_url, options) => {
+      request = JSON.parse(options.body);
+      return response(200, { model: "claude-haiku-5-5", usage: { input_tokens: 100, output_tokens: 20 }, content: [{ type: "text", text: JSON.stringify({ classification: "average", visualScore: 61, confidence: 90, criticalIssue: false, summary: "Dated but usable" }) }] });
+    }
+  });
+  const result = await client.analyze({ businessName: "Example", website: "https://example.com", desktopScreenshot: "abc", mobileScreenshot: "def", mechanical: { score: 90, issues: [] } });
+  assert.equal(request.output_config.format.schema.properties.visualScore.maximum, undefined);
+  assert.equal(result.usage.input_tokens, 100);
+  assert.equal(result.result.classification, "average");
 });
