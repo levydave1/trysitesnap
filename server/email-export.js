@@ -136,12 +136,15 @@ export function deterministicModernEmail(lead) {
   const contactName = safeContactFirstName(lead?.firstName);
   const greeting = contactName ? `Hi ${contactName},` : "Hi,";
   const reference = businessReference(lead?.businessName) || "your business";
-  const subjectReference = reference
+  const subjectParts = reference
     .split(/\s+/)
     .map((part) => part.replace(/[^\p{L}\p{N}'-]/gu, ""))
     .filter(Boolean)
-    .slice(0, 3)
-    .join(" ") || "Your business";
+    .slice(0, 3);
+  while (subjectParts.length > 1 && /^(?:and|or|of|for|at|in|on|the)$/i.test(subjectParts.at(-1))) {
+    subjectParts.pop();
+  }
+  const subjectReference = subjectParts.join(" ") || "Your business";
   const output = {
     subject: `${subjectReference} homepage`,
     body: `${greeting} I build modern websites for local businesses. I can prepare a tailored homepage sketch for ${reference} that presents its main service clearly, at no cost and with no obligation.\n\nOpen to a homepage sketch?`

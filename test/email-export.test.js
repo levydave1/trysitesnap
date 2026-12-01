@@ -290,6 +290,7 @@ test("02 deterministic fallback stays concise, honest and quality-gated", () => 
   assert.deepEqual(validateModernEmail(email, lead), { valid: true, reasons: [] });
   assert.match(email.body, /at no cost and with no obligation/i);
   assert.doesNotMatch(email.body, /already|free/i);
+  assert.equal(deterministicModernEmail({ businessName: "Custom Exteriors and Design, LLC" }).subject, "Custom Exteriors homepage");
 });
 
 test("02 preview tests always redirect three generated emails to the approved inbox", async () => {
