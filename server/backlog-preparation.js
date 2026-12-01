@@ -445,7 +445,7 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
     ...loaded,
     // Keep the half-hourly function comfortably inside its execution window.
     // Six daily runs still provide enough verification headroom for 50 uploads.
-    limit: Math.min(15, remaining),
+    limit: Math.min(Math.max(1, Math.min(15, Number(options.verificationLimit) || 15)), remaining),
     concurrency: options.verificationConcurrency,
     now
   });

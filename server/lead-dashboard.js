@@ -3,6 +3,7 @@ import {
   auditExistingBacklog,
   markExistingUnsentBacklog,
   prepareExistingBacklogDrafts,
+  runDailyColdOutreachBatch,
   verifyExistingBacklog
 } from "./backlog-preparation.js";
 import { configureReplyMailboxes, listReplyMailboxState, readReplyMailboxSettings } from "./instantly-mailboxes.js";
@@ -660,6 +661,57 @@ export async function leadDashboardHandler(request, response) {
       });
       console.log(JSON.stringify({ event: "existing_backlog_drafts_completed", ...result, results: undefined }));
       return response.status(200).json(result);
+    }
+    if (request.method === "POST" && action === "cold_outreach_test") {
+      if (request.body?.confirm !== "RUN_PAUSED_COLD_OUTREACH_TEST") {
+        return response.status(400).json({ success: false, code: "COLD_OUTREACH_TEST_CONFIRMATION_REQUIRED" });
+      }
+      const limit = Math.max(1, Math.min(5, Number(request.body?.limit) || 3));
+      const runtime = createRuntimeDependencies({
+        airtable: true,
+        millionVerifier: true,
+        emailDraft: true,
+        instantly: true
+      });
+      const mailboxState = await listReplyMailboxState({
+        config: runtime.config,
+        data: runtime.airtable,
+        instantly: runtime.instantly
+      });
+      const selectedMailboxes = mailboxState.accounts.filter((account) => account.selected);
+      if (!selectedMailboxes.length || selectedMailboxes.some((account) => account.status !== 2)) {
+        return response.status(409).json({
+          success: false,
+          code: "COLD_OUTREACH_TEST_REQUIRES_PAUSED_MAILBOXES",
+          details: "Every selected Instantly mailbox must be paused before a controlled queue test."
+        });
+      }
+      const result = await runDailyColdOutreachBatch({
+        config: runtime.config,
+        data: runtime.airtable,
+        millionVerifier: runtime.millionVerifier,
+        claude: runtime.claude,
+        groq: runtime.groq,
+        emailQualityGate: runtime.emailQualityGate,
+        instantly: runtime.instantly
+      }, {
+        dailyLimit: 100,
+        runLimit: limit,
+        verificationLimit: limit,
+        verificationConcurrency: 2,
+        draftConcurrency: 2,
+        uploadConcurrency: 2
+      });
+      console.log(JSON.stringify({
+        event: "paused_cold_outreach_test_completed",
+        limit,
+        verified: result.verification?.approved || 0,
+        drafted: result.drafts?.drafted || 0,
+        uploaded: result.upload?.uploaded || 0,
+        draftErrors: result.drafts?.errors || 0,
+        uploadErrors: result.upload?.failed || 0
+      }));
+      return response.status(200).json({ ...result, testLimit: limit, mailboxesPaused: true });
     }
     if (request.method === "POST" && action === "simulate_positive_reply_test") {
       if (request.body?.confirm !== "SIMULATE_POSITIVE_REPLY_TEST") {
