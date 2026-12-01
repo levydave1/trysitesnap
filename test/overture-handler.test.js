@@ -58,6 +58,13 @@ test("Overture accepts a signed short-lived identity only from its GitHub workfl
     fetchImpl: jwksFetch(scheduled.jwk)
   }), true);
 
+  const pushedOverture = tokenFor({ event_name: "push" });
+  assert.equal(await verifyGitHubOidcToken(pushedOverture.token, {
+    now: 1_795_550_000_000,
+    fetchImpl: jwksFetch(pushedOverture.jwk),
+    allowedEvents: ["workflow_dispatch", "schedule", "push"]
+  }), true);
+
   const sketchQueue = tokenFor({
     aud: "sitesnap-first-sketch",
     workflow_ref: "levydave1/trysitesnap/.github/workflows/first-sketch-queue.yml@refs/heads/main"
