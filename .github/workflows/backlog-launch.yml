@@ -18,35 +18,16 @@ jobs:
   qualify-prepare-and-queue:
     if: contains(github.event.head_commit.message, '[run-backlog-launch]')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install browser for the historical website-quality gate
-        run: |
-          npm install --no-save --ignore-scripts playwright@1.65.1
-          npx playwright install --with-deps chromium
-      - name: Qualify up to 300 untouched historical leads
+      - name: Complete verification, writing and queueing up to 100 approved leads
         shell: bash
         run: |
-          for batch in $(seq 1 12); do
-            token="$(curl --fail --silent --show-error \
-              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
-              | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
-            echo "::add-mask::$token"
-            export OVERTURE_INGEST_SECRET="$token"
-            export SITE_QUALITY_SCOPE="backlog"
-            export SITE_QUALITY_LIMIT="25"
-            export SITE_QUALITY_DRY_RUN="false"
-            node ops/site-quality-worker.mjs
-          done
-      - name: Verify, write and queue up to 100 approved leads
-        shell: bash
-        run: |
-          for attempt in $(seq 1 10); do
+          for attempt in $(seq 1 6); do
             export ATTEMPT="$attempt"
             token="$(curl --fail --silent --show-error \
               -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
