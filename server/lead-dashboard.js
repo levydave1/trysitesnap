@@ -437,6 +437,43 @@ function dailyCounts(records, days = 14) {
 }
 
 export async function buildDashboardOverview(data, config) {
+  if (typeof data.dashboardSnapshot === "function") {
+    const [tables, snapshot] = await Promise.all([
+      data.listTables(),
+      data.dashboardSnapshot({
+        rawTableId: config.airtable.rawOutscraperTableId,
+        threadTableId: config.airtable.emailThreadsTableId,
+        jobTableId: config.airtable.tableId
+      })
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      summary: {
+        totalRecords: tables.reduce((sum, table) => sum + table.recordCount, 0),
+        importedFromAirtable: tables.reduce((sum, table) => sum + table.importedCount, 0),
+        managedLocally: tables.reduce((sum, table) => sum + table.liveCount, 0),
+        ...snapshot.summary
+      },
+      tables,
+      breakdowns: snapshot.breakdowns,
+      activity: snapshot.activity,
+      recent: {
+        leads: snapshot.recent.leads.map(rawLeadSummary),
+        emailThreads: snapshot.recent.emailThreads.map(threadSummary),
+        generationJobs: snapshot.recent.generationJobs.map(jobSummary)
+      },
+      systems: [
+        { name: "Neon", status: "active", detail: "מסד הנתונים הראשי" },
+        { name: "Airtable", status: "disconnected", detail: "המידע ההיסטורי נמצא ב‑Neon" },
+        { name: "Make", status: "partial", detail: "התרחישים שהועברו כבויים; הקוד המקומי הוא המסלול הראשי" },
+        { name: "Outscraper", status: "disconnected", detail: "כל נקודות החיבור כבויות; הקוד נשמר לחיבור עתידי" },
+        { name: "Overture", status: "active", detail: "איסוף יומי, סינון, איתור מייל ציבורי ותיעוד המקור" },
+        { name: "Website quality", status: "active", detail: "בדיקה טכנית חינמית; Claude Haiku רק למקרים גבוליים" },
+        { name: "Instantly", status: "active", detail: "אימות בתשלום כבוי בייבוא" }
+      ],
+      workflowUrl: "https://github.com/levydave1/trysitesnap/actions/workflows/overture-leads.yml"
+    };
+  }
   const [tables, rawRecords, threadRecords, generationRecords] = await Promise.all([
     data.listTables(),
     data.listRecords(config.airtable.rawOutscraperTableId, { fields: [

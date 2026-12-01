@@ -42,6 +42,28 @@ function rowRecord(row) {
   };
 }
 
+function jsonObject(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {}
+  }
+  return {};
+}
+
+function jsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {}
+  }
+  return [];
+}
+
 function fieldMaps(fieldNamesByTable, tableId) {
   const idToName = fieldNamesByTable[tableId] || {};
   return {
@@ -139,6 +161,10 @@ export function createPostgresDataClient({
     const requestedNames = (options.fields || []).map((field) =>
       canonicalFieldName(fieldNamesByTable, tableId, field)
     );
+    const databaseLimit = options.maxRecords && !options.filterByFormula && !(options.sort || []).length
+      ? Math.max(0, Number(options.maxRecords) || 0)
+      : null;
+    const limitSql = databaseLimit === null ? "" : " LIMIT $3";
     const rows = requestedNames.length
       ? resultRows(await query(
           `SELECT id, created_at,
@@ -149,18 +175,175 @@ export function createPostgresDataClient({
             ), '{}'::jsonb) AS fields
           FROM sitesnap_records
           WHERE table_id=$1
-          ORDER BY created_at ASC, id ASC`,
-          [tableId, JSON.stringify(requestedNames)]
+          ORDER BY created_at ASC, id ASC${limitSql}`,
+          databaseLimit === null
+            ? [tableId, JSON.stringify(requestedNames)]
+            : [tableId, JSON.stringify(requestedNames), databaseLimit]
         ))
       : resultRows(await query(
-          "SELECT id, fields, created_at FROM sitesnap_records WHERE table_id=$1 ORDER BY created_at ASC, id ASC",
-          [tableId]
+          `SELECT id, fields, created_at FROM sitesnap_records WHERE table_id=$1 ORDER BY created_at ASC, id ASC${databaseLimit === null ? "" : " LIMIT $2"}`,
+          databaseLimit === null ? [tableId] : [tableId, databaseLimit]
         ));
     let records = rows.map(rowRecord);
     records = filterRecords(records, options.filterByFormula);
     records = sortRecords(records, options.sort);
     if (options.maxRecords) records = records.slice(0, Math.max(0, Number(options.maxRecords) || 0));
     return records.map((record) => projectRecord(record, options, fieldNamesByTable, tableId));
+  }
+
+  async function recentProjected(tableId, fields, limit) {
+    const requestedNames = fields.map((field) => canonicalFieldName(fieldNamesByTable, tableId, field));
+    return resultRows(await query(
+      `SELECT id, created_at,
+        COALESCE((
+          SELECT jsonb_object_agg(entry.key, entry.value)
+          FROM jsonb_each(fields) AS entry
+          WHERE entry.key IN (SELECT jsonb_array_elements_text($2::jsonb))
+        ), '{}'::jsonb) AS fields
+       FROM sitesnap_records
+       WHERE table_id=$1
+       ORDER BY created_at DESC, id DESC
+       LIMIT $3`,
+      [tableId, JSON.stringify(requestedNames), limit]
+    )).map(rowRecord);
+  }
+
+  async function dashboardSnapshot({ rawTableId, threadTableId, jobTableId }) {
+    const rawFields = [
+      "Business Name", "Email", "Website", "Category", "City", "State", "State Code",
+      "Source System", "Source Run Name", "Lead Score", "Lead Status", "Lead Decision", "Lead Decision Reason", "Lead Rejection Reason",
+      "Email Validation Status", "Email Status", "Email Eligible", "Email Enrichment Status", "Email Source URL", "Email Source Type",
+      "Website Quality Status", "Website Quality Decision", "Website Quality Reason", "Website Quality AI Cost USD"
+    ];
+    const threadFields = ["Business ID", "Business Name", "To Email", "Subject", "Reply Status", "Queued At", "Sent At"];
+    const jobFields = ["Business Name", "Customer Email", "Generation Status", "Draft Site URL", "Generated Site URL", "final domain", "Error Log", "Notes"];
+    const rawSummaryQuery = query(
+      `WITH base AS MATERIALIZED (
+         SELECT created_at, fields FROM sitesnap_records WHERE table_id=$1
+       )
+       SELECT
+         COUNT(*)::bigint AS leads,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Lead Status',''))='candidate')::bigint AS candidates,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Email Enrichment Status',''))='found')::bigint AS emails_found,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Email Enrichment Status',''))='not_found')::bigint AS emails_not_found,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Lead Decision',''))='approved')::bigint AS approved,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Lead Decision',''))='rejected')::bigint AS rejected,
+         COUNT(*) FILTER (
+           WHERE LOWER(COALESCE(fields->>'Lead Decision',''))='pending_verification'
+             AND (LOWER(COALESCE(fields->>'Source System',''))<>'overture'
+               OR LOWER(COALESCE(fields->>'Website Quality Decision','')) IN ('eligible','profile_only_eligible'))
+         )::bigint AS pending_verification,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Website Quality Decision','')) IN ('eligible','profile_only_eligible'))::bigint AS website_quality_eligible,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Website Quality Decision',''))='rejected')::bigint AS website_quality_rejected,
+         COUNT(*) FILTER (
+           WHERE LOWER(COALESCE(fields->>'Source System',''))='overture'
+             AND LOWER(COALESCE(fields->>'Lead Decision',''))='pending_verification'
+             AND COALESCE(fields->>'Website Quality Decision','')=''
+         )::bigint AS website_quality_pending,
+         COALESCE(SUM(CASE WHEN COALESCE(fields->>'Website Quality AI Cost USD','') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+           THEN (fields->>'Website Quality AI Cost USD')::numeric ELSE 0 END),0)::text AS website_quality_ai_cost,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Source System',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS sources,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Lead Decision',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS lead_decisions,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Lead Status',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS lead_statuses,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Email Enrichment Status',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS enrichment,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Email Validation Status',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS verification,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Website Quality Decision',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS website_quality,
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('date',day_key,'count',total) ORDER BY day_key),'[]'::jsonb) FROM (
+           SELECT TO_CHAR(days.day,'YYYY-MM-DD') day_key, COUNT(base.created_at)::int total
+           FROM (SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - value) AS day FROM generate_series(13,0,-1) AS offsets(value)) days
+           LEFT JOIN base ON (base.created_at AT TIME ZONE 'UTC')::date=days.day
+           GROUP BY days.day
+         ) daily) AS leads_by_day
+       FROM base`,
+      [rawTableId]
+    );
+    const threadSummaryQuery = query(
+      `WITH base AS MATERIALIZED (
+         SELECT created_at, fields FROM sitesnap_records WHERE table_id=$1
+       )
+       SELECT
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Reply Status','')) IN ('queued','sent','delivered','replied'))::bigint AS queued,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Reply Status',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS statuses,
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('date',day_key,'count',total) ORDER BY day_key),'[]'::jsonb) FROM (
+           SELECT TO_CHAR(days.day,'YYYY-MM-DD') day_key, COUNT(base.created_at)::int total
+           FROM (SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - value) AS day FROM generate_series(13,0,-1) AS offsets(value)) days
+           LEFT JOIN base ON (base.created_at AT TIME ZONE 'UTC')::date=days.day
+           GROUP BY days.day
+         ) daily) AS emails_by_day
+       FROM base`,
+      [threadTableId]
+    );
+    const jobSummaryQuery = query(
+      `WITH base AS MATERIALIZED (
+         SELECT fields FROM sitesnap_records WHERE table_id=$1
+       )
+       SELECT
+         COUNT(*)::bigint AS jobs,
+         COUNT(*) FILTER (WHERE COALESCE(fields->>'Draft Site URL','')<>'' OR COALESCE(fields->>'Generated Site URL','')<>'')::bigint AS sketches,
+         (SELECT COALESCE(jsonb_object_agg(label,total),'{}'::jsonb) FROM (
+           SELECT COALESCE(NULLIF(fields->>'Generation Status',''),'Unknown') label, COUNT(*)::int total FROM base GROUP BY 1
+         ) counts) AS statuses
+       FROM base`,
+      [jobTableId]
+    );
+    const [rawRows, threadRows, jobRows, rawRecent, threadRecent, jobRecent] = await Promise.all([
+      rawSummaryQuery,
+      threadSummaryQuery,
+      jobSummaryQuery,
+      recentProjected(rawTableId, rawFields, 30),
+      recentProjected(threadTableId, threadFields, 20),
+      recentProjected(jobTableId, jobFields, 20)
+    ]);
+    const raw = resultRows(rawRows)[0] || {};
+    const thread = resultRows(threadRows)[0] || {};
+    const job = resultRows(jobRows)[0] || {};
+    return {
+      summary: {
+        leads: Number(raw.leads) || 0,
+        candidates: Number(raw.candidates) || 0,
+        emailsFound: Number(raw.emails_found) || 0,
+        emailsNotFound: Number(raw.emails_not_found) || 0,
+        websiteQualityEligible: Number(raw.website_quality_eligible) || 0,
+        websiteQualityRejected: Number(raw.website_quality_rejected) || 0,
+        websiteQualityPending: Number(raw.website_quality_pending) || 0,
+        websiteQualityAiCostUsd: Number(Number(raw.website_quality_ai_cost || 0).toFixed(6)),
+        pendingVerification: Number(raw.pending_verification) || 0,
+        approved: Number(raw.approved) || 0,
+        rejected: Number(raw.rejected) || 0,
+        queuedInInstantly: Number(thread.queued) || 0,
+        generationJobs: Number(job.jobs) || 0,
+        sketches: Number(job.sketches) || 0
+      },
+      breakdowns: {
+        sources: jsonObject(raw.sources),
+        leadDecisions: jsonObject(raw.lead_decisions),
+        leadStatuses: jsonObject(raw.lead_statuses),
+        enrichment: jsonObject(raw.enrichment),
+        verification: jsonObject(raw.verification),
+        websiteQuality: jsonObject(raw.website_quality),
+        emailThreads: jsonObject(thread.statuses),
+        generation: jsonObject(job.statuses)
+      },
+      activity: {
+        leadsByDay: jsonArray(raw.leads_by_day),
+        emailsByDay: jsonArray(thread.emails_by_day)
+      },
+      recent: { leads: rawRecent, emailThreads: threadRecent, generationJobs: jobRecent }
+    };
   }
 
   async function listTables() {
@@ -417,6 +600,7 @@ export function createPostgresDataClient({
     },
     getRecordFromTable,
     listRecords,
+    dashboardSnapshot,
     listTables,
     browseRecords,
     updateRecord,

@@ -4,6 +4,14 @@ import { verifyPendingEmails } from "./millionverifier.js";
 const CONTACTED_STATUSES = new Set(["queued", "sent", "delivered", "replied"]);
 const APPROVED_VERIFICATION = new Set(["GOOD", "OK"]);
 const DRAFT_VERSION = "v3-reply-first-2026-11-29";
+const BACKLOG_RAW_FIELDS = [
+  "First Name", "Last Name", "Full Name", "Business Name", "Website Generator",
+  "Website Description", "Category", "City", "Website", "Email",
+  "Source System", "Lead Decision", "Lead Status", "Email Status", "Email Eligible",
+  "Email Validation Status", "Email Validation Provider", "Email Validation Checked At",
+  "Email Catch All", "Email Disposable", "Email Risky", "Email Verification Attempts",
+  "Email Verification Last Attempt At", "Website Quality Decision", "Cold Outreach Queue"
+];
 
 function text(value) {
   return String(value ?? "").trim();
@@ -114,7 +122,7 @@ async function loadRecords(dependencies) {
   const rawTableId = dependencies.config.airtable.rawOutscraperTableId;
   const threadTableId = dependencies.config.airtable.emailThreadsTableId;
   const [rawRecords, threadRecords] = await Promise.all([
-    dependencies.data.listRecords(rawTableId),
+    dependencies.data.listRecords(rawTableId, { fields: BACKLOG_RAW_FIELDS }),
     dependencies.data.listRecords(threadTableId, { fields: [
       "Business ID", "To Email", "Reply Status", "Subject", "Body",
       "Draft Source", "Draft Model Provider", "Draft Prompt Version", "Queued At", "Instantly Lead ID"
@@ -261,7 +269,18 @@ export async function prepareExistingBacklogDrafts(dependencies, options = {}) {
         "Draft Status": "prepared",
         "Draft Email Thread ID": draft.id,
         "Draft Prepared At": now.toISOString(),
-        "Draft Prompt Version": DRAFT_VERSION
+        "Draft Prompt Version": DRAFT_VERSION,
+        "Cold Outreach Queue": "draft_ready",
+        "Cold Outreach Updated At": now.toISOString()
+      });
+      loaded.threadRecords.push(draft);
+      Object.assign(record.fields, {
+        "Draft Status": "prepared",
+        "Draft Email Thread ID": draft.id,
+        "Draft Prepared At": now.toISOString(),
+        "Draft Prompt Version": DRAFT_VERSION,
+        "Cold Outreach Queue": "draft_ready",
+        "Cold Outreach Updated At": now.toISOString()
       });
       return { recordId: record.id, businessName: lead.businessName, outcome: "drafted" };
     } catch (error) {
@@ -407,6 +426,13 @@ export async function uploadPreparedBacklogDrafts(dependencies, options = {}) {
         "Instantly Queued At": now.toISOString(),
         "Cold Outreach Updated At": now.toISOString()
       });
+      Object.assign(thread.fields, { [tf.status]: "queued", [tf.instantlyLeadId]: instantLead.id, "Queued At": now.toISOString() });
+      Object.assign(raw.fields, {
+        "Cold Outreach Queue": "queued_in_instantly",
+        "Instantly Lead ID": instantLead.id,
+        "Instantly Queued At": now.toISOString(),
+        "Cold Outreach Updated At": now.toISOString()
+      });
       return { recordId: raw.id, threadId: thread.id, instantlyLeadId: instantLead.id, outcome: "uploaded" };
     } catch (error) {
       await dependencies.data.updateRecordInTable(loaded.rawTableId, raw.id, {
@@ -429,8 +455,10 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const dailyLimit = Math.max(1, Math.min(100, Number(options.dailyLimit) || dependencies.config.emailExport.dailyLimit));
   const runLimit = Math.max(1, Math.min(20, Number(options.runLimit) || dependencies.config.emailExport.runLimit));
-  const markedBefore = await markExistingUnsentBacklog(dependencies, { now });
-  let loaded = await loadRecords(dependencies);
+  const loaded = await loadRecords(dependencies);
+  const markedBefore = options.refreshBacklogStatuses
+    ? await markExistingUnsentBacklog(dependencies, { ...loaded, now })
+    : { success: true, skipped: true, reason: "PIPELINE_UPDATES_QUEUE_INCREMENTALLY" };
   const today = localDateKey(now, dependencies.config.emailExport.timezone);
   const uploadedToday = loaded.threadRecords.filter((record) => {
     if (!["queued", "sent", "delivered", "replied"].includes(lower(record.fields?.["Reply Status"]))) return false;
@@ -449,21 +477,18 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
     concurrency: options.verificationConcurrency,
     now
   });
-  loaded = await loadRecords(dependencies);
   const drafts = await prepareExistingBacklogDrafts(dependencies, {
     ...loaded,
     limit: Math.min(runLimit, remaining),
     concurrency: options.draftConcurrency,
     now
   });
-  loaded = await loadRecords(dependencies);
   const upload = await uploadPreparedBacklogDrafts(dependencies, {
     ...loaded,
     limit: Math.min(runLimit, remaining),
     concurrency: options.uploadConcurrency,
     now
   });
-  const markedAfter = await markExistingUnsentBacklog(dependencies, { now });
   return {
     success: true,
     dailyLimit,
@@ -472,7 +497,7 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
     verification,
     drafts,
     upload,
-    marked: markedAfter
+    marked: markedBefore
   };
 }
 

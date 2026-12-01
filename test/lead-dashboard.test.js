@@ -88,6 +88,36 @@ test("dashboard overview combines Airtable history with live lead, email, and si
   assert.equal(overview.recent.leads[0].businessName, "Pending Co");
 });
 
+test("dashboard overview uses Neon aggregates instead of downloading every record", async () => {
+  let listRecordCalls = 0;
+  const data = {
+    async listTables() {
+      return [{ id: "tblRaw", recordCount: 6000, importedCount: 5900, liveCount: 100 }];
+    },
+    async listRecords() {
+      listRecordCalls += 1;
+      throw new Error("dashboard must not download full tables");
+    },
+    async dashboardSnapshot() {
+      return {
+        summary: { leads: 6000, pendingVerification: 50, generationJobs: 10, sketches: 3 },
+        breakdowns: { sources: {}, leadDecisions: {}, leadStatuses: {}, enrichment: {}, verification: {}, websiteQuality: {}, emailThreads: {}, generation: {} },
+        activity: { leadsByDay: [], emailsByDay: [] },
+        recent: {
+          leads: [{ id: "recLead", createdTime: "2026-12-01T10:00:00Z", fields: { "Business Name": "Lean dashboard" } }],
+          emailThreads: [],
+          generationJobs: []
+        }
+      };
+    }
+  };
+  const overview = await buildDashboardOverview(data, config);
+  assert.equal(listRecordCalls, 0);
+  assert.equal(overview.summary.totalRecords, 6000);
+  assert.equal(overview.summary.pendingVerification, 50);
+  assert.equal(overview.recent.leads[0].businessName, "Lean dashboard");
+});
+
 test("dashboard safely simulates a positive reply for a historical Instantly lead and redirects only to the test inbox", async () => {
   const raw = [{
     id: "recLead",

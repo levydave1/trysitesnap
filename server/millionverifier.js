@@ -40,7 +40,9 @@ function pendingFields(now, reason, details, attempts, raw = "") {
     "Lead Status Updated At": now.toISOString(),
     "Lead Decision": "pending_verification",
     "Lead Decision Reason": reason,
-    "Lead Rejection Reason": ""
+    "Lead Rejection Reason": "",
+    "Cold Outreach Queue": "pending_verification",
+    "Cold Outreach Updated At": now.toISOString()
   };
   if (raw) fields["Email Validation Raw JSON"] = raw;
   return fields;
@@ -59,6 +61,8 @@ function rejectedFields(now, reason, details, attempts, extra = {}) {
     "Lead Decision": "rejected",
     "Lead Decision Reason": reason,
     "Lead Rejection Reason": reason,
+    "Cold Outreach Queue": "rejected_verification",
+    "Cold Outreach Updated At": now.toISOString(),
     ...extra
   };
 }
@@ -173,7 +177,9 @@ export async function verifyPendingEmails(dependencies, options = {}) {
             "Lead Status Updated At": now.toISOString(),
             "Lead Decision": "approved",
             "Lead Decision Reason": "CURRENT_EXTERNAL_VERIFICATION_REUSED",
-            "Lead Rejection Reason": ""
+            "Lead Rejection Reason": "",
+            "Cold Outreach Queue": "ready_for_copy",
+            "Cold Outreach Updated At": now.toISOString()
           };
           summary.reused += 1;
           outcome = "approved";
@@ -220,6 +226,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
 
     if (updates && !options.dryRun) {
       await dependencies.data.updateRecordInTable(tableId, record.id, updates);
+      Object.assign(record.fields || (record.fields = {}), updates);
       summary.updated += 1;
     }
     if (outcome === "approved") summary.approved += 1;

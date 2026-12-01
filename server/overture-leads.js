@@ -520,12 +520,15 @@ export async function applyExternalVerificationResults(results, dependencies, op
       "Lead Status Updated At": now.toISOString(),
       "Lead Decision": isApproved ? "approved" : "rejected",
       "Lead Decision Reason": decisionReason,
-      "Lead Rejection Reason": isApproved ? "" : decisionReason
+      "Lead Rejection Reason": isApproved ? "" : decisionReason,
+      "Cold Outreach Queue": isApproved ? "ready_for_copy" : "rejected_verification",
+      "Cold Outreach Updated At": now.toISOString()
     };
     if (isApproved) summary.approved += 1;
     else summary.rejected += 1;
     if (options.dryRun) continue;
     await dependencies.data.updateRecordInTable(dependencies.config.airtable.rawOutscraperTableId, record.id, fields);
+    Object.assign(record.fields || (record.fields = {}), fields);
   }
   return summary;
 }

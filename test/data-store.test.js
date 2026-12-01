@@ -92,6 +92,17 @@ test("Postgres data store preserves Airtable field-ID reads", async () => {
   assert.match(database.calls[0].text, /jsonb_each/);
 });
 
+test("Postgres data store applies a simple record limit inside Neon", async () => {
+  const database = fakeDatabase();
+  const store = client(database);
+  await store.listRecords(config.airtable.emailThreadsTableId, {
+    fields: ["Business ID", "To Email"],
+    maxRecords: 1
+  });
+  assert.match(database.calls[0].text, /LIMIT \$3/);
+  assert.equal(database.calls[0].values[2], 1);
+});
+
 test("Postgres data store translates Airtable field IDs on writes", async () => {
   const database = fakeDatabase();
   const store = client(database);
@@ -186,6 +197,48 @@ test("Postgres data store exposes live table counts and paginated record browsin
   assert.equal(page.total, 1);
   assert.equal(page.records[0].fields["Business Name"], "Dashboard Co");
   assert.deepEqual(calls[1].values, ["tblHistory", "%Dashboard%"]);
+});
+
+test("Postgres dashboard snapshot returns aggregates and only recent projected rows", async () => {
+  const store = createPostgresDataClient({
+    defaultTableId: config.airtable.tableId,
+    fieldNamesByTable: airtableFieldNamesByTable,
+    queryImpl: async (text, values) => {
+      if (/AS leads,/.test(text)) return [{
+        leads: "5961", candidates: "12", emails_found: "9", emails_not_found: "3",
+        approved: "4", rejected: "2", pending_verification: "5",
+        website_quality_eligible: "6", website_quality_rejected: "1", website_quality_pending: "2",
+        website_quality_ai_cost: "0.001234", sources: { overture: 12 },
+        lead_decisions: { pending_verification: 5 }, lead_statuses: { candidate: 12 },
+        enrichment: { found: 9 }, verification: { GOOD: 4 }, website_quality: { eligible: 6 },
+        leads_by_day: [{ date: "2026-12-01", count: 2 }]
+      }];
+      if (/AS queued,/.test(text)) return [{
+        queued: "3", statuses: { queued: 3 }, emails_by_day: [{ date: "2026-12-01", count: 1 }]
+      }];
+      if (/AS jobs,/.test(text)) return [{ jobs: "93", sketches: "8", statuses: { complete: 8 } }];
+      if (/ORDER BY created_at DESC/.test(text)) {
+        const fields = values[0] === config.airtable.rawOutscraperTableId
+          ? { "Business Name": "Recent lead" }
+          : values[0] === config.airtable.emailThreadsTableId
+            ? { "Business Name": "Recent email" }
+            : { "Business Name": "Recent job" };
+        return [{ id: `recent-${values[0]}`, created_at: "2026-12-01T10:00:00Z", fields }];
+      }
+      throw new Error(`Unexpected query: ${text}`);
+    }
+  });
+  const snapshot = await store.dashboardSnapshot({
+    rawTableId: config.airtable.rawOutscraperTableId,
+    threadTableId: config.airtable.emailThreadsTableId,
+    jobTableId: config.airtable.tableId
+  });
+  assert.equal(snapshot.summary.leads, 5961);
+  assert.equal(snapshot.summary.queuedInInstantly, 3);
+  assert.equal(snapshot.summary.sketches, 8);
+  assert.deepEqual(snapshot.breakdowns.sources, { overture: 12 });
+  assert.equal(snapshot.recent.leads.length, 1);
+  assert.equal(snapshot.activity.leadsByDay[0].count, 2);
 });
 
 test("Postgres data store deletes only explicit record IDs from one table", async () => {

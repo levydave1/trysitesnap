@@ -53,6 +53,23 @@ test("backlog audit excludes direct website inquiries and already-contacted reco
   assert.equal(result.pendingPaidVerification, 1);
 });
 
+test("backlog scans request only the fields needed by the outreach pipeline", async () => {
+  let rawOptions;
+  await auditExistingBacklog({
+    config,
+    data: {
+      async listRecords(tableId, options) {
+        if (tableId === config.airtable.rawOutscraperTableId) rawOptions = options;
+        return [];
+      }
+    }
+  });
+  assert.ok(rawOptions.fields.includes("Email"));
+  assert.ok(rawOptions.fields.includes("Website Quality Decision"));
+  assert.equal(rawOptions.fields.includes("About JSON"), false);
+  assert.equal(rawOptions.fields.includes("Email Validation Raw JSON"), false);
+});
+
 test("backlog verification checks unique uncontacted Outscraper and Overture leads", async () => {
   const updates = [];
   let calls = 0;
