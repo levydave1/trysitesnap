@@ -36,6 +36,11 @@ on:
         required: true
         default: false
         type: boolean
+      site_quality_only:
+        description: Run only the website-quality gate; do not verify emails or send anything
+        required: true
+        default: false
+        type: boolean
       verification_limit:
         description: Maximum pending leads to inspect with MillionVerifier (1-100)
         required: true
@@ -144,8 +149,31 @@ jobs:
               https://trysitesnap.com/api/overture-enrichment)"
             ENRICHMENT_RESPONSE="$response" python -c 'import json,os; r=json.loads(os.environ["ENRICHMENT_RESPONSE"]); print({k:r.get(k) for k in ("selected","found","notFound","duplicates","errors","updated","dryRun")})'
           done
-      - name: Verify eligible emails with MillionVerifier
+      - uses: actions/setup-node@v4
         if: ${{ inputs.instantly_record_id == '' }}
+        with:
+          node-version: "22"
+      - name: Install browser for website quality gate
+        if: ${{ inputs.instantly_record_id == '' }}
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Qualify existing websites before paid email verification
+        if: ${{ inputs.instantly_record_id == '' }}
+        env:
+          SITE_QUALITY_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          SITE_QUALITY_LIMIT: ${{ inputs.verification_limit || '100' }}
+        shell: bash
+        run: |
+          token="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
+            | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::$token"
+          export OVERTURE_INGEST_SECRET="$token"
+          node ops/site-quality-worker.mjs
+      - name: Verify eligible emails with MillionVerifier
+        if: ${{ inputs.instantly_record_id == '' && inputs.site_quality_only != true }}
         env:
           VERIFICATION_DRY_RUN: ${{ inputs.dry_run || 'false' }}
         shell: bash

@@ -1,6 +1,7 @@
 import {
   createAirtableClient,
   createClaudeClient,
+  createClaudeSiteAuditClient,
   createClaudeTextClient,
   createClaudeVisionClient,
   createCloudflareClient,
@@ -62,6 +63,13 @@ export function createRuntimeDependencies(needs = {}) {
       apiKey: process.env.MILLIONVERIFIER_API_KEY,
       endpoint: config.millionVerifier.endpoint,
       timeoutMs: config.millionVerifier.timeoutMs
+    });
+  }
+  if (needs.siteQuality) {
+    dependencies.siteQuality = createClaudeSiteAuditClient({
+      apiKey: process.env.ANTHROPIC_API_KEY,
+      model: config.siteQuality.model,
+      timeoutMs: 60000
     });
   }
   if (needs.emailExport) {

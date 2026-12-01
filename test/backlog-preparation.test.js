@@ -60,7 +60,7 @@ test("backlog verification checks unique uncontacted Outscraper and Overture lea
     raw("rec01", { Email: "owner@acme.test" }),
     raw("rec02", { Email: "contacted@acme.test" }),
     raw("rec03", { Email: "site@acme.test", "Source System": "site" }),
-    raw("rec04", { Email: "overture@acme.test", "Source System": "overture", "Lead Decision": "pending_verification" })
+    raw("rec04", { Email: "overture@acme.test", "Source System": "overture", "Lead Decision": "pending_verification", "Website Quality Decision": "eligible" })
   ];
   const result = await verifyExistingBacklog({
     config,

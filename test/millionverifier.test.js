@@ -18,6 +18,7 @@ function lead(overrides = {}) {
       "Source System": "overture",
       "Lead Status": "enriched",
       "Lead Decision": "pending_verification",
+      "Website Quality Decision": "eligible",
       ...overrides
     }
   };

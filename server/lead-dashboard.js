@@ -443,6 +443,7 @@ export async function buildDashboardOverview(data, config) {
       "Business Name", "Email", "Website", "Category", "City", "State", "State Code",
       "Source System", "Source Run Name", "Lead Score", "Lead Status", "Lead Decision", "Lead Decision Reason", "Lead Rejection Reason",
       "Email Validation Status", "Email Status", "Email Eligible", "Email Enrichment Status", "Email Source URL", "Email Source Type"
+      , "Website Quality Status", "Website Quality Decision", "Website Quality Reason", "Website Quality AI Cost USD"
     ] }),
     data.listRecords(config.airtable.emailThreadsTableId, { fields: [
       "Business ID", "Business Name", "To Email", "Subject", "Reply Status", "Queued At", "Sent At"
@@ -465,6 +466,9 @@ export async function buildDashboardOverview(data, config) {
   const rejected = rawRecords.filter((record) => lower(record.fields?.["Lead Decision"]) === "rejected").length;
   const queued = threadRecords.filter((record) => ["queued", "sent", "delivered", "replied"].includes(lower(record.fields?.["Reply Status"]))).length;
   const sketches = generationRecords.filter((record) => text(record.fields?.["Draft Site URL"] || record.fields?.["Generated Site URL"])).length;
+  const websiteQualityEligible = rawRecords.filter((record) => ["eligible", "profile_only_eligible"].includes(lower(record.fields?.["Website Quality Decision"]))).length;
+  const websiteQualityRejected = rawRecords.filter((record) => lower(record.fields?.["Website Quality Decision"]) === "rejected").length;
+  const websiteQualityAiCostUsd = rawRecords.reduce((sum, record) => sum + (Number(record.fields?.["Website Quality AI Cost USD"]) || 0), 0);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -476,6 +480,9 @@ export async function buildDashboardOverview(data, config) {
       candidates,
       emailsFound,
       emailsNotFound,
+      websiteQualityEligible,
+      websiteQualityRejected,
+      websiteQualityAiCostUsd: Number(websiteQualityAiCostUsd.toFixed(6)),
       pendingVerification: pending,
       approved,
       rejected,
@@ -490,6 +497,7 @@ export async function buildDashboardOverview(data, config) {
       leadStatuses: countBy(rawRecords, "Lead Status"),
       enrichment: countBy(rawRecords, "Email Enrichment Status"),
       verification,
+      websiteQuality: countBy(rawRecords, "Website Quality Decision"),
       emailThreads: threadStatus,
       generation: generationStatus
     },
@@ -508,6 +516,7 @@ export async function buildDashboardOverview(data, config) {
       { name: "Make", status: "partial", detail: "התרחישים שהועברו כבויים; הקוד המקומי הוא המסלול הראשי" },
       { name: "Outscraper", status: "disconnected", detail: "כל נקודות החיבור כבויות; הקוד נשמר לחיבור עתידי" },
       { name: "Overture", status: "active", detail: "איסוף יומי, סינון, איתור מייל ציבורי ותיעוד המקור" },
+      { name: "Website quality", status: "active", detail: "בדיקה טכנית חינמית; Claude Haiku רק למקרים גבוליים" },
       { name: "Instantly", status: "active", detail: "אימות בתשלום כבוי בייבוא" }
     ],
     workflowUrl: "https://github.com/levydave1/trysitesnap/actions/workflows/overture-leads.yml"

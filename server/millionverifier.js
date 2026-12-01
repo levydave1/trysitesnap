@@ -1,4 +1,5 @@
 import { applyExternalVerificationResults, validateEmailLocally } from "./overture-leads.js";
+import { siteQualityAllowsEmailVerification } from "./site-quality.js";
 
 const CURRENT_GOOD = new Set(["GOOD", "OK"]);
 
@@ -90,7 +91,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
     "Email", "Business Name", "Source System", "Lead Decision", "Lead Status",
     "Email Validation Status", "Email Validation Provider", "Email Validation Checked At",
     "Email Validation Raw JSON", "Email Catch All", "Email Disposable", "Email Risky",
-    "Email Verification Attempts"
+    "Email Verification Attempts", "Website Quality Decision"
   ];
   const records = options.records || await dependencies.data.listRecords(tableId, { fields });
   const requestedId = text(options.recordId);
@@ -123,6 +124,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
     .filter((record) => hasEligibleRecordFilter
       ? eligibleRecordIds.has(record.id)
       : lower(record.fields?.["Lead Decision"]) === "pending_verification")
+    .filter(siteQualityAllowsEmailVerification)
     .slice(0, limit);
   const summary = {
     success: true,

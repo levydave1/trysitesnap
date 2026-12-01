@@ -692,6 +692,47 @@ Use scores from 0 to 100. businessSpecific means visible evidence connects the p
   };
 }
 
+export function createClaudeSiteAuditClient({ apiKey, model, timeoutMs, fetchImpl = fetch }) {
+  if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not configured");
+  return {
+    model,
+    async analyze({ businessName, category, website, desktopScreenshot, mobileScreenshot, mechanical }) {
+      if (!desktopScreenshot || !mobileScreenshot) throw new Error("Desktop and mobile screenshots are required");
+      const content = [
+        { type: "text", text: "Desktop screenshot:" },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: desktopScreenshot } },
+        { type: "text", text: "Mobile screenshot:" },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: mobileScreenshot } },
+        { type: "text", text: `Audit this existing local-business website as a cold-outreach qualification gate.\nBusiness: ${businessName || "unknown"}\nCategory: ${category || "unknown"}\nURL: ${website}\nMechanical score: ${mechanical.score}/100\nMechanical issues: ${(mechanical.issues || []).join(", ") || "none"}\n\nJudge only the visible site, not the business quality. Reject it from outreach only if it already looks current, trustworthy, clear, polished and genuinely mobile-friendly. Average, dated, generic, cluttered, visually weak or clearly improvable sites remain eligible. Be conservative about calling a site strong. Return strict JSON only.` }
+      ];
+      const payload = await retryingJson("claude", "https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": apiKey },
+        body: JSON.stringify({
+          model,
+          max_tokens: 350,
+          system: "You are a conservative visual website-quality classifier for local-business outreach. Return only the requested JSON.",
+          messages: [{ role: "user", content }],
+          output_config: { format: { type: "json_schema", schema: {
+            type: "object",
+            properties: {
+              classification: { type: "string", enum: ["weak", "average", "strong"] },
+              visualScore: { type: "integer", minimum: 0, maximum: 100 },
+              confidence: { type: "integer", minimum: 0, maximum: 100 },
+              criticalIssue: { type: "boolean" },
+              summary: { type: "string" }
+            },
+            required: ["classification", "visualScore", "confidence", "criticalIssue", "summary"],
+            additionalProperties: false
+          } } }
+        })
+      }, { timeoutMs, fetchImpl, attempts: 2 });
+      const output = payload.content?.filter((part) => part.type === "text").map((part) => part.text || "").join("") || "";
+      return { result: modelJson(output, "claude"), usage: payload.usage || {}, model: payload.model || model };
+    }
+  };
+}
+
 export function createGroqTextClient({ apiKey, model, timeoutMs, attempts = 4, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("GROQ_API_KEY is not configured");
   return {

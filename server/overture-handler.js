@@ -7,6 +7,7 @@ import {
 } from "./overture-leads.js";
 import { verifyPendingEmails } from "./millionverifier.js";
 import { runDailyColdOutreachBatch } from "./backlog-preparation.js";
+import { applySiteQualityResults, siteQualityCandidates } from "./site-quality.js";
 
 function text(value) {
   return String(value ?? "").trim();
@@ -97,9 +98,11 @@ export async function overtureHandler(request, response) {
     const action = text(request.body?.action || request.query?.action || "ingest").toLowerCase();
     const verificationDryRun = request.body?.dry_run === true;
     const stagedExport = action === "instantly_export_batch";
+    const siteQualityResults = action === "site_quality_results";
     const dependencies = createRuntimeDependencies({
       airtable: true,
       millionVerifier: (action === "millionverifier" && !verificationDryRun) || stagedExport,
+      siteQuality: siteQualityResults && !verificationDryRun,
       emailDraft: stagedExport,
       instantly: stagedExport
     });
@@ -129,6 +132,25 @@ export async function overtureHandler(request, response) {
       }, { dryRun: request.body?.dry_run === true });
       console.log(JSON.stringify({ event: "overture_verification_results_applied", ...result }));
       return response.status(200).json(result);
+    }
+
+    if (action === "site_quality_candidates") {
+      const records = await data.listRecords(dependencies.config.airtable.rawOutscraperTableId, {
+        fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status", "Website Quality Decision", "Website Quality Checked At"]
+      });
+      const leads = siteQualityCandidates(records, {
+        limit: positiveInteger(request.body?.limit, dependencies.config.siteQuality.batchLimit, 100),
+        retryHours: dependencies.config.siteQuality.retryHours
+      });
+      return response.status(200).json({ success: true, count: leads.length, leads });
+    }
+
+    if (action === "site_quality_results") {
+      const results = Array.isArray(request.body?.results) ? request.body.results : [];
+      if (!results.length || results.length > 10) return response.status(400).json({ success: false, code: "INVALID_SITE_QUALITY_RESULTS" });
+      const result = await applySiteQualityResults({ config: dependencies.config, data, siteQuality: dependencies.siteQuality }, results, { dryRun: verificationDryRun });
+      console.log(JSON.stringify({ event: "site_quality_batch_completed", ...result, results: undefined }));
+      return response.status(result.errors ? 207 : 200).json(result);
     }
 
     if (action === "millionverifier") {

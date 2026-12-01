@@ -169,6 +169,13 @@ export const config = Object.freeze({
     batchLimit: 25,
     concurrency: 2
   },
+  siteQuality: {
+    enabled: true,
+    model: "claude-haiku-5-5",
+    batchLimit: 50,
+    retryHours: 12,
+    pricing: { inputPerMillionUsd: 0.10, outputPerMillionUsd: 0.50 }
+  },
   stripe: {
     webhookToleranceSeconds: 300,
     paymentLinks: {
