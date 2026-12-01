@@ -76,6 +76,8 @@ test("Claude site audit uses Haiku-compatible structured output and returns usag
   });
   const result = await client.analyze({ businessName: "Example", website: "https://example.com", desktopScreenshot: "abc", mobileScreenshot: "def", mechanical: { score: 90, issues: [] } });
   assert.equal(request.output_config.format.schema.properties.visualScore.maximum, undefined);
+  assert.equal(request.output_config.effort, "low");
+  assert.equal(request.max_tokens, 700);
   assert.equal(result.usage.input_tokens, 100);
   assert.equal(result.result.classification, "average");
 });

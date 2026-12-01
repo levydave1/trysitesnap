@@ -710,10 +710,10 @@ export function createClaudeSiteAuditClient({ apiKey, model, timeoutMs, fetchImp
         headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": apiKey },
         body: JSON.stringify({
           model,
-          max_tokens: 350,
+          max_tokens: 700,
           system: "You are a conservative visual website-quality classifier for local-business outreach. Return only the requested JSON.",
           messages: [{ role: "user", content }],
-          output_config: { format: { type: "json_schema", schema: {
+          output_config: { effort: "low", format: { type: "json_schema", schema: {
             type: "object",
             properties: {
               classification: { type: "string", enum: ["weak", "average", "strong"] },
@@ -728,7 +728,11 @@ export function createClaudeSiteAuditClient({ apiKey, model, timeoutMs, fetchImp
         })
       }, { timeoutMs, fetchImpl, attempts: 2 });
       const output = payload.content?.filter((part) => part.type === "text").map((part) => part.text || "").join("") || "";
-      return { result: modelJson(output, "claude"), usage: payload.usage || {}, model: payload.model || model };
+      try {
+        return { result: modelJson(output, "claude"), usage: payload.usage || {}, model: payload.model || model };
+      } catch {
+        throw upstreamError("claude", 200, `model returned invalid JSON (stop=${payload.stop_reason || "unknown"}, chars=${output.length})`);
+      }
     }
   };
 }
