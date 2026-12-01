@@ -1,4 +1,4 @@
-import { ensureInstantlyLead, generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
+import { deterministicModernEmail, ensureInstantlyLead, generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
 import { verifyPendingEmails } from "./millionverifier.js";
 
 const CONTACTED_STATUSES = new Set(["queued", "sent", "delivered", "replied"]);
@@ -196,30 +196,28 @@ async function mapConcurrent(items, concurrency, operation) {
   return results;
 }
 
-function claudeCreditExhausted(error) {
-  return error?.code === "CLAUDE_UPSTREAM_ERROR"
-    && error?.upstreamStatus === 400
-    && /credit balance is too low/i.test(text(error?.upstreamDetails || error?.message));
-}
-
 async function generateBacklogEmail(dependencies, lead) {
+  let provider = "unknown";
+  const trackedWriter = (client, name) => client?.writeEmail ? {
+    async writeEmail(prompt) {
+      const output = await client.writeEmail(prompt);
+      provider = name;
+      return output;
+    }
+  } : null;
   try {
     return {
       ...(await generateEmailForLead({
-        claude: dependencies.claude,
+        claude: trackedWriter(dependencies.claude, "claude"),
+        groq: trackedWriter(dependencies.groq, "groq"),
         emailQualityGate: Boolean(dependencies.emailQualityGate)
       }, lead, "v2")),
-      provider: "claude"
+      provider
     };
-  } catch (error) {
-    if (!claudeCreditExhausted(error)) throw error;
-    if (!dependencies.groq) throw error;
+  } catch {
     return {
-      ...(await generateEmailForLead({
-        claude: dependencies.groq,
-        emailQualityGate: Boolean(dependencies.emailQualityGate)
-      }, lead, "v2")),
-      provider: "groq"
+      ...deterministicModernEmail(lead),
+      provider: "deterministic"
     };
   }
 }

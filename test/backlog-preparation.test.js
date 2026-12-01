@@ -210,7 +210,7 @@ test("backlog draft preparation stops after a successful Groq fallback", async (
   assert.equal(groqCalls, 1);
 });
 
-test("backlog draft preparation fails closed when both AI providers are unavailable", async () => {
+test("backlog draft preparation uses a quality-gated deterministic fallback when both AI providers are unavailable", async () => {
   const created = [];
   const approved = raw("rec01", {
     "First Name": "Sam",
@@ -241,10 +241,11 @@ test("backlog draft preparation fails closed when both AI providers are unavaila
     claude: { async writeEmail() { throw claudeFailure; } },
     groq: { async writeEmail() { throw groqFailure; } }
   }, { now: new Date("2026-11-25T10:00:00.000Z") });
-  assert.equal(result.drafted, 0);
-  assert.equal(result.errors, 1);
-  assert.equal(created.length, 0);
-  assert.equal(result.results[0].upstreamStatus, 402);
+  assert.equal(result.drafted, 1);
+  assert.equal(result.errors, 0);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].fields["Draft Model Provider"], "deterministic");
+  assert.match(created[0].fields[config.airtable.emailThreadFields.body], /at no cost and with no obligation/i);
 });
 
 test("existing backlog drafts are idempotent", async () => {
@@ -270,7 +271,7 @@ test("existing backlog drafts are idempotent", async () => {
   assert.equal(result.selected, 0);
 });
 
-test("backlog draft errors expose safe upstream diagnostics without creating records", async () => {
+test("backlog draft errors expose safe diagnostics when storing the finished draft fails", async () => {
   let creates = 0;
   const approved = raw("rec01", {
     Email: "owner@acme.test",
@@ -289,15 +290,23 @@ test("backlog draft errors expose safe upstream diagnostics without creating rec
     config,
     data: {
       async listRecords(tableId) { return tableId === config.airtable.rawOutscraperTableId ? [approved] : []; },
-      async createRecord() { creates += 1; }
+      async createRecord() {
+        creates += 1;
+        const error = new Error("draft storage failed (400)");
+        error.code = "DATA_WRITE_ERROR";
+        error.upstreamStatus = 400;
+        error.upstreamDetails = "Invalid structured output schema";
+        throw error;
+      }
     },
     claude: { async writeEmail() { throw failure; } }
   }, { now: new Date("2026-11-25T10:00:00.000Z") });
   assert.equal(result.drafted, 0);
   assert.equal(result.errors, 1);
+  assert.equal(result.results[0].code, "DATA_WRITE_ERROR");
   assert.equal(result.results[0].upstreamStatus, 400);
   assert.equal(result.results[0].details, "Invalid structured output schema");
-  assert.equal(creates, 0);
+  assert.equal(creates, 1);
 });
 
 test("a backlog cooldown with no eligible records does not fall back to immediate retries", async () => {

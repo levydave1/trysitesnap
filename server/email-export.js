@@ -132,6 +132,25 @@ export function validateModernEmail(output, lead) {
   return { valid: reasons.length === 0, reasons };
 }
 
+export function deterministicModernEmail(lead) {
+  const contactName = safeContactFirstName(lead?.firstName);
+  const greeting = contactName ? `Hi ${contactName},` : "Hi,";
+  const reference = businessReference(lead?.businessName) || "your business";
+  const subjectReference = reference
+    .split(/\s+/)
+    .map((part) => part.replace(/[^\p{L}\p{N}'-]/gu, ""))
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(" ") || "Your business";
+  const output = {
+    subject: `${subjectReference} homepage`,
+    body: `${greeting} I build modern websites for local businesses. I can prepare a tailored homepage sketch for ${reference} that presents its main service clearly, at no cost and with no obligation.\n\nOpen to a homepage sketch?`
+  };
+  const check = validateModernEmail(output, lead);
+  if (!check.valid) throw qualityError(check.reasons);
+  return output;
+}
+
 async function writeEmailWithFallback(dependencies, prompt, qualityLead = null) {
   const writers = [
     dependencies.claude?.writeEmail && ((activePrompt) => dependencies.claude.writeEmail(activePrompt)),

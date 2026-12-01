@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createClaudeClient, createClaudeTextClient, createGroqClient, createGroqTextClient, createInstantlyClient } from "../server/clients.js";
 import {
   generateEmailForLead,
+  deterministicModernEmail,
   processEmailExportBatch,
   isLocalNoon,
   isValidLeadEmail,
@@ -280,6 +281,15 @@ test("02 v2 quality gate rejects templated language and retries the same writer"
   assert.deepEqual(result, accepted);
   assert.equal(prompts.length, 2);
   assert.match(prompts[1].user, /rejected by the quality check/i);
+});
+
+test("02 deterministic fallback stays concise, honest and quality-gated", () => {
+  const lead = { firstName: "Sam", businessName: "Acme Roofing LLC", category: "Roofing contractor" };
+  const email = deterministicModernEmail(lead);
+  assert.equal(email.subject, "Acme Roofing homepage");
+  assert.deepEqual(validateModernEmail(email, lead), { valid: true, reasons: [] });
+  assert.match(email.body, /at no cost and with no obligation/i);
+  assert.doesNotMatch(email.body, /already|free/i);
 });
 
 test("02 preview tests always redirect three generated emails to the approved inbox", async () => {
