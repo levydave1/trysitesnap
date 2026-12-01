@@ -1,5 +1,6 @@
 import { deterministicModernEmail, ensureInstantlyLead, generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
 import { verifyPendingEmails } from "./millionverifier.js";
+import { siteQualityAllowsEmailVerification } from "./site-quality.js";
 
 const CONTACTED_STATUSES = new Set(["queued", "sent", "delivered", "replied"]);
 const APPROVED_VERIFICATION = new Set(["GOOD", "OK"]);
@@ -85,6 +86,7 @@ function verificationCandidates(rawRecords, threadRecords, options = {}) {
     if (!isDraftableBacklogSource(record) || wasContacted(record, index) || !lower(fields.Email)) return false;
     if (["approved", "rejected"].includes(lower(fields["Lead Decision"]))) return false;
     if (["verified", "rejected"].includes(lower(fields["Email Status"]))) return false;
+    if (!siteQualityAllowsEmailVerification(record)) return false;
     return !recentRetry(fields, now);
   }).sort((left, right) => String(left.createdTime || "").localeCompare(String(right.createdTime || "")) || left.id.localeCompare(right.id));
   const seen = new Set();
@@ -114,6 +116,7 @@ function draftCandidates(rawRecords, threadRecords, options = {}) {
     if (!isDraftableBacklogSource(record) || wasContacted(record, index) || !email) return false;
     if (index.draftIds.has(record.id) || index.draftEmails.has(email)) return false;
     if (lower(fields["Lead Decision"]) !== "approved" || lower(fields["Email Eligible"]) !== "yes") return false;
+    if (!siteQualityAllowsEmailVerification(record)) return false;
     return safeCurrentVerification(fields, now, maxAgeDays);
   }).sort((left, right) => String(left.createdTime || "").localeCompare(String(right.createdTime || "")) || left.id.localeCompare(right.id));
 }

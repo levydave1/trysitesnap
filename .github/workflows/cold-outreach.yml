@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       daily_limit:
-        description: Maximum verified, drafted leads to queue today (1-50)
+        description: Maximum verified, drafted leads to queue today (1-100)
         required: true
-        default: "50"
+        default: "100"
 
 permissions:
   contents: read
@@ -25,11 +25,11 @@ jobs:
     steps:
       - name: Verify, draft and queue a controlled daily batch
         env:
-          DAILY_LIMIT: ${{ inputs.daily_limit || '50' }}
+          DAILY_LIMIT: ${{ inputs.daily_limit || '100' }}
         shell: bash
         run: |
-          if ! [[ "$DAILY_LIMIT" =~ ^[0-9]+$ ]] || [ "$DAILY_LIMIT" -lt 1 ] || [ "$DAILY_LIMIT" -gt 50 ]; then
-            echo "daily_limit must be between 1 and 50" >&2
+          if ! [[ "$DAILY_LIMIT" =~ ^[0-9]+$ ]] || [ "$DAILY_LIMIT" -lt 1 ] || [ "$DAILY_LIMIT" -gt 100 ]; then
+            echo "daily_limit must be between 1 and 100" >&2
             exit 1
           fi
           attempts=$(( (DAILY_LIMIT + 9) / 10 ))

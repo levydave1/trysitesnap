@@ -26,6 +26,7 @@ function raw(id, overrides = {}) {
       Email: `${id}@example.test`,
       "Email Status": "not_started",
       "Email Eligible": "yes",
+      "Website Quality Decision": "eligible",
       ...overrides
     }
   };

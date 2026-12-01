@@ -10,7 +10,20 @@ function parseJson(value, fallback) {
 }
 function socialProfiles(fields) {
   const profiles = parseJson(fields["Social Profiles JSON"], []);
-  return Array.isArray(profiles) ? profiles.map(text).filter(Boolean) : [];
+  const explicit = [
+    fields["Company Facebook"], fields["Company Instagram"], fields["Company LinkedIn"],
+    fields["Company YouTube"], fields.Facebook, fields.Instagram, fields.LinkedIn
+  ].map(text).filter(Boolean);
+  return [...new Set([...(Array.isArray(profiles) ? profiles.map(text).filter(Boolean) : []), ...explicit])];
+}
+
+function passedHistoricalSiteQualityGates(record) {
+  const fields = record?.fields || {};
+  if (lower(fields["Source System"]) !== "outscraper") return false;
+  if (!text(fields["Business Name"]) || !text(fields.Email)) return false;
+  if (["rejected", "invalid"].includes(lower(fields["Lead Decision"]))) return false;
+  if (["rejected", "invalid"].includes(lower(fields["Email Status"]))) return false;
+  return true;
 }
 
 export function passedPreSiteQualityGates(record) {
@@ -25,15 +38,19 @@ export function passedPreSiteQualityGates(record) {
 }
 
 export function siteQualityAllowsEmailVerification(record) {
-  if (lower(record?.fields?.["Source System"]) !== "overture") return true;
+  if (!["overture", "outscraper"].includes(lower(record?.fields?.["Source System"]))) return true;
   return ELIGIBLE_DECISIONS.has(lower(record?.fields?.["Website Quality Decision"]));
 }
 
 export function siteQualityCandidates(records, options = {}) {
   const limit = Math.max(1, Math.min(100, Number(options.limit) || 50));
+  const scope = lower(options.scope) === "backlog" ? "backlog" : "overture";
+  const contactedRecordIds = options.contactedRecordIds instanceof Set ? options.contactedRecordIds : new Set();
+  const contactedEmails = options.contactedEmails instanceof Set ? options.contactedEmails : new Set();
   const retryBefore = Date.now() - Math.max(1, Number(options.retryHours) || 12) * 3_600_000;
   return (records || [])
-    .filter(passedPreSiteQualityGates)
+    .filter((record) => scope === "backlog" ? passedHistoricalSiteQualityGates(record) : passedPreSiteQualityGates(record))
+    .filter((record) => !contactedRecordIds.has(record.id) && !contactedEmails.has(lower(record.fields?.Email)))
     .filter((record) => {
       const decision = lower(record.fields?.["Website Quality Decision"]);
       if (ELIGIBLE_DECISIONS.has(decision) || decision === "rejected") return false;
@@ -123,7 +140,7 @@ export async function applySiteQualityResults(dependencies, results, options = {
   for (const result of (results || []).slice(0, 10)) {
     const recordId = text(result?.recordId);
     const record = byId.get(recordId);
-    if (!record || !passedPreSiteQualityGates(record)) {
+    if (!record || !(passedPreSiteQualityGates(record) || passedHistoricalSiteQualityGates(record))) {
       summary.errors += 1;
       summary.results.push({ recordId, outcome: "error", reason: "PREVIOUS_GATES_NOT_PASSED" });
       continue;

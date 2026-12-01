@@ -97,7 +97,7 @@ export const config = Object.freeze({
     defaultFlow: "v2",
     groqModel: "openai/gpt-oss-120b",
     claudeModel: "claude-sonnet-4-6",
-    dailyLimit: 50,
+    dailyLimit: 100,
     runLimit: 10
   },
   system: {

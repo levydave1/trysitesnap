@@ -41,6 +41,10 @@ on:
         required: true
         default: false
         type: boolean
+      site_quality_scope:
+        description: Website-quality population: overture or backlog
+        required: true
+        default: "overture"
       verification_limit:
         description: Maximum pending leads to inspect with MillionVerifier (1-100)
         required: true
@@ -61,15 +65,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: ops/requirements-overture.txt
       - run: python -m pip install -r ops/requirements-overture.txt
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
       - name: Request short-lived ingest token
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
         id: oidc
         shell: bash
         run: |
@@ -80,7 +84,7 @@ jobs:
           echo "::add-mask::$token"
           printf 'token=%s\n' "$token" >> "$GITHUB_OUTPUT"
       - name: Ensure lead data rules
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
         env:
           OVERTURE_INGEST_SECRET: ${{ steps.oidc.outputs.token }}
         run: |
@@ -90,7 +94,7 @@ jobs:
             -d '{"action":"migrate_schema"}' \
             https://trysitesnap.com/api/overture-leads
       - name: Discover and stage leads
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
         env:
           OVERTURE_INGEST_URL: https://trysitesnap.com/api/overture-leads
           OVERTURE_INGEST_SECRET: ${{ steps.oidc.outputs.token }}
@@ -113,7 +117,7 @@ jobs:
             --category-groups "$OVERTURE_CATEGORY_GROUPS" \
             $dry_run_flag
       - name: Find and document public business emails
-        if: ${{ inputs.verification_only != true && inputs.instantly_record_id == '' }}
+        if: ${{ inputs.verification_only != true && inputs.site_quality_only != true && inputs.instantly_record_id == '' }}
         env:
           ENRICHMENT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           RECHECK_FOUND: ${{ inputs.recheck_found || 'false' }}
@@ -163,6 +167,7 @@ jobs:
         env:
           SITE_QUALITY_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           SITE_QUALITY_LIMIT: ${{ inputs.verification_limit || '100' }}
+          SITE_QUALITY_SCOPE: ${{ inputs.site_quality_scope || 'overture' }}
         shell: bash
         run: |
           token="$(curl --fail --silent --show-error \

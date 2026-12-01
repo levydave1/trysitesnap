@@ -5,6 +5,7 @@ const token = String(process.env.OVERTURE_INGEST_SECRET || "").trim();
 const limit = Math.max(1, Math.min(100, Number(process.env.SITE_QUALITY_LIMIT) || 50));
 const dryRun = String(process.env.SITE_QUALITY_DRY_RUN || "false").toLowerCase() === "true";
 const retryErrors = String(process.env.SITE_QUALITY_RETRY_ERRORS || "false").toLowerCase() === "true";
+const scope = String(process.env.SITE_QUALITY_SCOPE || "overture").toLowerCase() === "backlog" ? "backlog" : "overture";
 if (!token) throw new Error("OVERTURE_INGEST_SECRET is required");
 
 async function api(payload) {
@@ -89,8 +90,8 @@ async function inspectLead(browser, lead) {
   }
 }
 
-const candidates = await api({ action: "site_quality_candidates", limit, retry_errors: retryErrors });
-console.log(JSON.stringify({ stage: "site_quality_candidates", selected: candidates.count || 0, dryRun }));
+const candidates = await api({ action: "site_quality_candidates", limit, retry_errors: retryErrors, scope });
+console.log(JSON.stringify({ stage: "site_quality_candidates", scope, selected: candidates.count || 0, dryRun }));
 if (!candidates.leads?.length) process.exit(0);
 const browser = await chromium.launch({ headless: true });
 const totals = { eligible: 0, rejected: 0, aiCalls: 0, aiCostUsd: 0, errors: 0, updated: 0 };
@@ -104,4 +105,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify({ stage: "site_quality_complete", selected: candidates.count, ...totals, aiCostUsd: Number(totals.aiCostUsd.toFixed(8)), dryRun }));
+console.log(JSON.stringify({ stage: "site_quality_complete", scope, selected: candidates.count, ...totals, aiCostUsd: Number(totals.aiCostUsd.toFixed(8)), dryRun }));

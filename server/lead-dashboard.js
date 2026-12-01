@@ -498,7 +498,7 @@ export async function buildDashboardOverview(data, config) {
   const websiteQualityEligibleDecisions = new Set(["eligible", "profile_only_eligible"]);
   const pending = rawRecords.filter((record) => {
     if (lower(record.fields?.["Lead Decision"]) !== "pending_verification") return false;
-    if (lower(record.fields?.["Source System"]) !== "overture") return true;
+    if (!["overture", "outscraper"].includes(lower(record.fields?.["Source System"]))) return true;
     return websiteQualityEligibleDecisions.has(lower(record.fields?.["Website Quality Decision"]));
   }).length;
   const candidates = rawRecords.filter((record) => lower(record.fields?.["Lead Status"]) === "candidate").length;

@@ -85,6 +85,18 @@ function positiveInteger(value, fallback, maximum) {
   return Math.min(maximum, number);
 }
 
+function linkedRecordIds(value) {
+  if (Array.isArray(value)) return value.map(text).filter((id) => id.startsWith("rec"));
+  const raw = text(value);
+  if (!raw.startsWith("[")) return raw.startsWith("rec") ? [raw] : [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(text).filter((id) => id.startsWith("rec")) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function overtureHandler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
@@ -135,15 +147,33 @@ export async function overtureHandler(request, response) {
     }
 
     if (action === "site_quality_candidates") {
-      const records = await data.listRecords(dependencies.config.airtable.rawOutscraperTableId, {
-        fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status", "Website Quality Status", "Website Quality Decision", "Website Quality Checked At"]
-      });
+      const scope = text(request.body?.scope).toLowerCase() === "backlog" ? "backlog" : "overture";
+      const [records, threads] = await Promise.all([
+        data.listRecords(dependencies.config.airtable.rawOutscraperTableId, {
+          fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Company Facebook", "Company Instagram", "Company LinkedIn", "Company YouTube", "Facebook", "Instagram", "LinkedIn", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status", "Website Quality Status", "Website Quality Decision", "Website Quality Checked At"]
+        }),
+        scope === "backlog"
+          ? data.listRecords(dependencies.config.airtable.emailThreadsTableId, { fields: ["Business ID", "To Email", "Reply Status"] })
+          : Promise.resolve([])
+      ]);
+      const contactedRecordIds = new Set();
+      const contactedEmails = new Set();
+      for (const thread of threads) {
+        const status = text(thread.fields?.["Reply Status"]).toLowerCase();
+        if (status && !["queued", "sent", "delivered", "replied"].includes(status)) continue;
+        linkedRecordIds(thread.fields?.["Business ID"]).forEach((id) => contactedRecordIds.add(id));
+        const email = text(thread.fields?.["To Email"]).toLowerCase();
+        if (email) contactedEmails.add(email);
+      }
       const leads = siteQualityCandidates(records, {
         limit: positiveInteger(request.body?.limit, dependencies.config.siteQuality.batchLimit, 100),
         retryHours: dependencies.config.siteQuality.retryHours,
-        retryErrors: request.body?.retry_errors === true
+        retryErrors: request.body?.retry_errors === true,
+        scope,
+        contactedRecordIds,
+        contactedEmails
       });
-      return response.status(200).json({ success: true, count: leads.length, leads });
+      return response.status(200).json({ success: true, scope, count: leads.length, leads });
     }
 
     if (action === "site_quality_results") {

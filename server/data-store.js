@@ -230,7 +230,7 @@ export function createPostgresDataClient({
          COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Lead Decision',''))='rejected')::bigint AS rejected,
          COUNT(*) FILTER (
            WHERE LOWER(COALESCE(fields->>'Lead Decision',''))='pending_verification'
-             AND (LOWER(COALESCE(fields->>'Source System',''))<>'overture'
+             AND (LOWER(COALESCE(fields->>'Source System','')) NOT IN ('overture','outscraper')
                OR LOWER(COALESCE(fields->>'Website Quality Decision','')) IN ('eligible','profile_only_eligible'))
          )::bigint AS pending_verification,
          COUNT(*) FILTER (WHERE LOWER(COALESCE(fields->>'Website Quality Decision','')) IN ('eligible','profile_only_eligible'))::bigint AS website_quality_eligible,

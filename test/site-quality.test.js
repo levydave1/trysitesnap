@@ -24,6 +24,20 @@ test("site-quality candidates require every upstream lead and email gate", () =>
   assert.equal(siteQualityCandidates([retry], { retryErrors: true }).length, 1);
 });
 
+test("historical backlog candidates require an email and exclude contacted leads", () => {
+  const historical = lead({
+    "Source System": "outscraper",
+    "Lead Decision": "approved",
+    "Email Status": "verified",
+    "Email Validation Status": "OK",
+    "Lead Score": ""
+  });
+  assert.deepEqual(siteQualityCandidates([historical], { scope: "backlog" }).map((item) => item.recordId), ["recQuality"]);
+  assert.equal(siteQualityCandidates([historical], { scope: "backlog", contactedRecordIds: new Set([historical.id]) }).length, 0);
+  assert.equal(siteQualityCandidates([historical], { scope: "backlog", contactedEmails: new Set(["owner@example.com"]) }).length, 0);
+  assert.equal(siteQualityCandidates([lead({ "Source System": "outscraper", Email: "" })], { scope: "backlog" }).length, 0);
+});
+
 test("mechanical failures qualify a weak site without spending AI tokens", () => {
   const result = mechanicalSiteAssessment({ website: "http://example.com", metrics: {
     responseOk: true, status: 200, https: false, loadMs: 9000,
@@ -65,5 +79,6 @@ test("Claude is called only for technically healthy sites and actual usage cost 
 test("Overture cannot reach paid email verification before the site gate", () => {
   assert.equal(siteQualityAllowsEmailVerification(lead()), false);
   assert.equal(siteQualityAllowsEmailVerification(lead({ "Website Quality Decision": "eligible" })), true);
-  assert.equal(siteQualityAllowsEmailVerification({ fields: { "Source System": "outscraper" } }), true);
+  assert.equal(siteQualityAllowsEmailVerification({ fields: { "Source System": "outscraper" } }), false);
+  assert.equal(siteQualityAllowsEmailVerification({ fields: { "Source System": "outscraper", "Website Quality Decision": "profile_only_eligible" } }), true);
 });
