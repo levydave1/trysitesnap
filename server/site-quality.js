@@ -37,6 +37,7 @@ export function siteQualityCandidates(records, options = {}) {
     .filter((record) => {
       const decision = lower(record.fields?.["Website Quality Decision"]);
       if (ELIGIBLE_DECISIONS.has(decision) || decision === "rejected") return false;
+      if (options.retryErrors && lower(record.fields?.["Website Quality Status"]) === "retry") return true;
       const checkedAt = Date.parse(text(record.fields?.["Website Quality Checked At"]));
       return !Number.isFinite(checkedAt) || checkedAt < retryBefore;
     })
@@ -153,7 +154,7 @@ export async function applySiteQualityResults(dependencies, results, options = {
         await dependencies.data.updateRecordInTable(tableId, recordId, { "Website Quality Status": "retry", "Website Quality Decision": "", "Website Quality Reason": "VISUAL_REVIEW_ERROR", "Website Quality Checked At": now.toISOString(), "Website Quality Error": text(error.message).slice(0, 300) });
         summary.updated += 1;
       }
-      summary.results.push({ recordId, outcome: "error", reason: "VISUAL_REVIEW_ERROR" });
+      summary.results.push({ recordId, outcome: "error", reason: "VISUAL_REVIEW_ERROR", details: text(error.message).slice(0, 300) });
     }
   }
   summary.aiCostUsd = Number(summary.aiCostUsd.toFixed(8));

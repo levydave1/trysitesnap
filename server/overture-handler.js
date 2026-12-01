@@ -137,11 +137,12 @@ export async function overtureHandler(request, response) {
 
     if (action === "site_quality_candidates") {
       const records = await data.listRecords(dependencies.config.airtable.rawOutscraperTableId, {
-        fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status", "Website Quality Decision", "Website Quality Checked At"]
+        fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status", "Website Quality Status", "Website Quality Decision", "Website Quality Checked At"]
       });
       const leads = siteQualityCandidates(records, {
         limit: positiveInteger(request.body?.limit, dependencies.config.siteQuality.batchLimit, 100),
-        retryHours: dependencies.config.siteQuality.retryHours
+        retryHours: dependencies.config.siteQuality.retryHours,
+        retryErrors: request.body?.retry_errors === true
       });
       return response.status(200).json({ success: true, count: leads.length, leads });
     }

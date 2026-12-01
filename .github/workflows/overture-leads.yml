@@ -250,6 +250,7 @@ jobs:
         env:
           SITE_QUALITY_LIMIT: "3"
           SITE_QUALITY_DRY_RUN: "false"
+          SITE_QUALITY_RETRY_ERRORS: "true"
         shell: bash
         run: |
           token="$(curl --fail --silent --show-error \

@@ -19,6 +19,9 @@ test("site-quality candidates require every upstream lead and email gate", () =>
   assert.equal(passedPreSiteQualityGates(lead({ "Lead Score": 60 })), false);
   assert.equal(passedPreSiteQualityGates(lead({ "Email Status": "enrichment_required" })), false);
   assert.equal(passedPreSiteQualityGates(lead({ "Email Enrichment Status": "not_found" })), false);
+  const retry = lead({ "Website Quality Status": "retry", "Website Quality Checked At": new Date().toISOString() });
+  assert.equal(siteQualityCandidates([retry]).length, 0);
+  assert.equal(siteQualityCandidates([retry], { retryErrors: true }).length, 1);
 });
 
 test("mechanical failures qualify a weak site without spending AI tokens", () => {

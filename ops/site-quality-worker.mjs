@@ -4,6 +4,7 @@ const endpoint = process.env.SITE_QUALITY_URL || "https://trysitesnap.com/api/ov
 const token = String(process.env.OVERTURE_INGEST_SECRET || "").trim();
 const limit = Math.max(1, Math.min(100, Number(process.env.SITE_QUALITY_LIMIT) || 50));
 const dryRun = String(process.env.SITE_QUALITY_DRY_RUN || "false").toLowerCase() === "true";
+const retryErrors = String(process.env.SITE_QUALITY_RETRY_ERRORS || "false").toLowerCase() === "true";
 if (!token) throw new Error("OVERTURE_INGEST_SECRET is required");
 
 async function api(payload) {
@@ -88,7 +89,7 @@ async function inspectLead(browser, lead) {
   }
 }
 
-const candidates = await api({ action: "site_quality_candidates", limit });
+const candidates = await api({ action: "site_quality_candidates", limit, retry_errors: retryErrors });
 console.log(JSON.stringify({ stage: "site_quality_candidates", selected: candidates.count || 0, dryRun }));
 if (!candidates.leads?.length) process.exit(0);
 const browser = await chromium.launch({ headless: true });
@@ -98,7 +99,7 @@ try {
     const inspected = await inspectLead(browser, lead);
     const applied = await api({ action: "site_quality_results", dry_run: dryRun, results: [inspected] });
     for (const key of Object.keys(totals)) totals[key] += Number(applied[key] || 0);
-    console.log(JSON.stringify({ stage: "site_quality_result", recordId: lead.recordId, outcome: applied.results?.[0]?.outcome, reason: applied.results?.[0]?.reason, aiCostUsd: applied.results?.[0]?.aiCostUsd || 0 }));
+    console.log(JSON.stringify({ stage: "site_quality_result", recordId: lead.recordId, outcome: applied.results?.[0]?.outcome, reason: applied.results?.[0]?.reason, details: applied.results?.[0]?.details || "", aiCostUsd: applied.results?.[0]?.aiCostUsd || 0 }));
   }
 } finally {
   await browser.close();
