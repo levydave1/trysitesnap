@@ -9,6 +9,8 @@ on:
       - ".github/workflows/first-sketch-queue.yml"
       - "api/04-first-sketch.js"
       - "server/first-sketch.js"
+      - "server/sketch-revision.js"
+      - "server/sketch-revision-intake.js"
       - "server/overture-handler.js"
   schedule:
     - cron: "*/15 * * * *"
@@ -38,3 +40,6 @@ jobs:
           curl --fail-with-body --silent --show-error \
             -H "Authorization: Bearer $token" \
             https://trysitesnap.com/api/04-first-sketch
+          curl --fail-with-body --silent --show-error \
+            -H "Authorization: Bearer $token" \
+            'https://trysitesnap.com/api/04-first-sketch?mode=revisions'

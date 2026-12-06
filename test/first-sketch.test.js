@@ -113,7 +113,9 @@ test("04 test mode deploys and emails only the approved inbox without Airtable w
   assert.match(deps.calls.deployments[0], /sitesnap-pattern-dots/);
   assert.match(deps.calls.deployments[0], /tel:2125550199/);
   assert.doesNotMatch(deps.calls.deployments[0], /tel:\+1/);
-  assert.match(deps.calls.mail[0].html, /finalize\?record_id=recABCDEFGHIJKLMN/);
+  assert.match(deps.calls.mail[0].html, /View your website sketch/);
+  assert.doesNotMatch(deps.calls.mail[0].html, /finalize\?record_id=/);
+  assert.match(deps.calls.deployments[0], /checkout\?record_id=recABCDEFGHIJKLMN/);
 });
 
 test("04 no-email test mode deploys without contacting any recipient", async () => {

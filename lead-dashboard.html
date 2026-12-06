@@ -92,6 +92,15 @@
           <div id="websiteCards" class="grid cards"></div>
           <div class="grid two-col"><article class="card"><h3>סטטוס עבודות</h3><div id="generationBars" class="bar-list"></div></article><article class="card"><h3>מה כולל התהליך</h3><div class="system-list"><div class="system"><div><b>מחקר עסק</b><small>מידע ציבורי ותוכן קיים</small></div><span class="pill info">אוטומטי</span></div><div class="system"><div><b>בניית סקיצה</b><small>Claude Haiku + Sonnet</small></div><span class="pill purple">AI</span></div><div class="system"><div><b>פרסום</b><small>Vercel ודומיין זמני</small></div><span class="pill good">פעיל</span></div></div></article></div>
           <article class="card" style="margin-bottom:20px"><h3>בדיקת יצירת סקיצה</h3><div class="toolbar"><div class="field"><label for="sketchTestRecord">מזהה עבודת בנייה</label><input id="sketchTestRecord" type="text" placeholder="rec…" autocomplete="off"></div><button id="runSketchTest" class="primary-btn" type="button">הרצת בדיקה ללא מייל</button></div><div id="sketchTestStatus" class="footer-note">הבדיקה יוצרת קישור זמני בלבד. היא אינה שולחת מייל ואינה מעדכנת את הרשומה.</div><hr style="margin:20px 0;border:0;border-top:1px solid var(--border)"><div class="toolbar"><div class="field"><label for="rawSketchTestRecord">מזהה ליד קיים</label><input id="rawSketchTestRecord" type="text" placeholder="rec…" autocomplete="off"></div><button id="runRawSketchTest" class="secondary-btn" type="button">בדיקת ליד ללא שמירה</button></div><div id="rawSketchTestStatus" class="footer-note">נוצרת עבודת בדיקה זמנית שנמחקת אוטומטית. הליד אינו משתנה ולא נשלח מייל.</div></article>
+          <article class="card" style="margin-bottom:20px">
+            <h3>סקיצה שנייה</h3>
+            <form id="revisionLookup" class="toolbar">
+              <div class="field"><label for="revisionRecord">מזהה עבודת בנייה</label><input id="revisionRecord" required pattern="rec[a-zA-Z0-9]{10,40}" autocomplete="off"></div>
+              <button class="secondary-btn" type="submit">בדיקת מצב</button>
+            </form>
+            <div id="revisionStatus" role="status"></div>
+            <a id="revisionPreview" hidden target="_blank" rel="noopener">פתיחת הסקיצה המעודכנת</a>
+          </article>
           <article class="card"><h3>עבודות אחרונות</h3><div id="recentJobs"></div></article>
         </section>
 
@@ -131,6 +140,20 @@
     const label=value=>({candidate:'מועמד להעשרה',enriched:'מועשר',pending_enrichment:'ממתין להעשרה',pending_verification:'ממתין לאימות',found:'נמצא מייל',not_found:'לא נמצא מייל',duplicate_email:'מייל כפול',error:'שגיאה זמנית',eligible:'אתר מתאים',profile_only_eligible:'נוכחות חברתית מתאימה',approved:'מאושר',rejected:'נדחה',queued:'נטען ל‑Instantly',sent:'נשלח',deliverable:'תקין',GOOD:'תקין',PENDING_EXTERNAL_VERIFICATION:'ממתין לאימות','לא מסווג':'ללא סטטוס',overture:'Overture',outscraper:'Outscraper',website:'האתר'}[value]||value||'—');
     const pillClass=value=>{const v=String(value||'').toLowerCase();if(/good|valid|deliverable|approved|active|sent|delivered|replied|complete|success/.test(v))return'good';if(/reject|invalid|fail|error|bad/.test(v))return'bad';if(/pending|queue|manual|partial|wait/.test(v))return'warn';return'info'};
     async function api(url='',options={}){const response=await fetch(API+url,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(response.status===401){showLogin();throw new Error('UNAUTHORIZED')}const type=response.headers.get('content-type')||'';const data=type.includes('json')?await response.json():await response.text();if(!response.ok){const error=new Error(data.code||'REQUEST_FAILED');error.data=data;throw error}return data}
+    $('revisionLookup').addEventListener('submit',async event=>{
+      event.preventDefault();
+      const status=$('revisionStatus');
+      const preview=$('revisionPreview');
+      preview.hidden=true;
+      status.textContent='בודקת מצב…';
+      try {
+        const {revision}=await api('?action=sketch_revision_status&record_id='+encodeURIComponent($('revisionRecord').value.trim()));
+        const labels={queued:'בתור',building:'בבנייה',sending:'בשליחה',sent:'נשלחה',failed:'הבנייה נכשלה',check_delivery:'נדרשת בדיקת מסירה'};
+        status.textContent=revision ? labels[revision.status] || 'מצב לא מזוהה' : 'לא התקבלה בקשה לסקיצה שנייה';
+        const url=safeUrl(revision?.draft_url);
+        if(url){preview.href=url;preview.hidden=false}
+      }catch{status.textContent='לא ניתן לטעון כרגע את מצב הסקיצה'}
+    });
     function showLogin(message=''){document.body.classList.remove('dashboard-ready');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('loginError').textContent=message}
     function showApp(){ $('loginView').classList.add('hidden');$('appView').classList.remove('hidden') }
     function metric(labelText,value,note,color='#eaf2ff'){return `<article class="card metric" style="--metric-bg:${color}"><div class="metric-label">${esc(labelText)}</div><div class="metric-value">${fmt(value)}</div><div class="metric-note">${esc(note||'')}</div></article>`}

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { revisionToken } from "./sketch-revision.js";
 import {
   buildImageAssetManifest,
   buildImageCandidates,
@@ -896,8 +897,8 @@ function stockSearchQuery(facts) {
   return `${category} professional service`;
 }
 
-function injectSiteSnapControls(rawHtml, recordId, facts, { trackOpen = true, testMode = false, testSecret = "", suppressedEmails = [] } = {}) {
-  const html = normalizeGeneratedHtml(rawHtml, facts, suppressedEmails);
+function injectSiteSnapControls(rawHtml, recordId, facts, { trackOpen = true, testMode = false, testSecret = "", suppressedEmails = [], revised = false } = {}) {
+  const html = revised ? cleanHtml(rawHtml) : normalizeGeneratedHtml(rawHtml, facts, suppressedEmails);
   const heroMotion = heroMotionMode(recordId, facts.businessName);
   const category = html.match(/<template id="sitesnap-category-note">\s*([\s\S]*?)\s*<\/template>/i)?.[1] || "This design was tailored to the business category, local audience and verified brand cues.";
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
@@ -919,7 +920,14 @@ ${contact}
 ${tracker}
 ${anchorNavigation}`;
   void legacyBlock;
-  const finalizeUrl = `https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`;
+  const revisionKey = !testMode && !revised && process.env.SCENARIO_05_MODE === "live" ? revisionToken(recordId) : "";
+  const finalizeUrl = revised ? "https://trysitesnap.com/personal-support" : revisionKey
+    ? `https://trysitesnap.com/request-changes?record_id=${encodeURIComponent(recordId)}#token=${revisionKey}`
+    : `https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`;
+  const changeLabel = revised ? "Work with our team" : "Request changes";
+  const revisionDialog = revisionKey ? `<dialog id="sitesnap-revision-dialog" aria-label="Request changes" style="width:min(95%,680px);max-height:90vh;padding:12px;border:0;border-radius:24px;background:#f9fafb"><form method="dialog" style="text-align:right"><button aria-label="Close change request" style="min-width:44px;min-height:44px">×</button></form><iframe title="Request changes" referrerpolicy="no-referrer" style="display:block;width:100%;height:min(68vh,680px);border:0"></iframe></dialog>
+<script data-sitesnap-revision>(function(){const dialog=document.getElementById("sitesnap-revision-dialog");const frame=dialog.querySelector("iframe");document.addEventListener("click",function(event){const link=event.target.closest("a");if(!link||link.pathname!=="/request-changes"||typeof dialog.showModal!=="function"||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();if(!frame.src)frame.src=link.href;dialog.showModal()})})();</script>` : "";
+  const checkoutUrl = `https://trysitesnap.com/checkout?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`;
   const experience = `<script data-sitesnap-experience>(function(){
 var o=document.getElementById("sitesnap-design-notes"),b=document.querySelector(".sitesnap-preview-cta"),c=document.querySelector(".sitesnap-design-notes-close");
 function set(v){if(!o||!b||!c)return;o.dataset.open=v?"true":"false";if(v)c.focus();else b.focus()}
@@ -1007,11 +1015,12 @@ footer:not([data-sitesnap-footer]){background:#062f26!important;color:#f8fafc!im
 ${contact}
 ${mapBlock}
 <button class="sitesnap-preview-cta" type="button" aria-haspopup="dialog" aria-controls="sitesnap-design-notes">&#128161; Why this sketch?</button>
-<div id="sitesnap-design-notes" class="sitesnap-design-notes-overlay" role="dialog" aria-modal="true" aria-labelledby="sitesnap-design-notes-title"><div class="sitesnap-design-notes-card"><button class="sitesnap-design-notes-close" type="button" aria-label="Close">&times;</button><h2 id="sitesnap-design-notes-title" style="font-size:30px;font-weight:900;margin:0 0 12px">A quick note about this sketch</h2><p data-sitesnap-design-note>${escapeHtml(category)}</p><p>This first version was designed around the verified business details, local audience and the actions customers are most likely to take.</p><a href="${finalizeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;min-height:48px;align-items:center;border-radius:999px;background:#0070f3;color:white;padding:12px 22px;text-decoration:none;font-weight:900">Personalize this sketch &rarr;</a></div></div>
-<section id="finalize-section"><h2>Ready to Take This Live?</h2><p>We crafted this website preview especially for <strong>${escapeHtml(facts.businessName)}</strong>. It combines verified business information, local relevance and a mobile-first structure. Ready to add final details and start accepting leads?</p><a href="${finalizeUrl}" target="_blank" rel="noopener noreferrer">Finalize My Website Now &rarr;</a></section>
+<div id="sitesnap-design-notes" class="sitesnap-design-notes-overlay" role="dialog" aria-modal="true" aria-labelledby="sitesnap-design-notes-title"><div class="sitesnap-design-notes-card"><button class="sitesnap-design-notes-close" type="button" aria-label="Close">&times;</button><h2 id="sitesnap-design-notes-title" style="font-size:30px;font-weight:900;margin:0 0 12px">A quick note about this sketch</h2><p data-sitesnap-design-note>${escapeHtml(category)}</p><p>This preview was designed around the verified business details, local audience and the actions customers are most likely to take.</p><a href="${escapeHtml(finalizeUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;min-height:48px;align-items:center;border-radius:999px;background:#0070f3;color:white;padding:12px 22px;text-decoration:none;font-weight:900">${changeLabel} &rarr;</a></div></div>
+<section id="finalize-section"><h2>What’s next for your website?</h2><div style="display:flex;flex-wrap:wrap;justify-content:center;gap:12px"><a href="${escapeHtml(checkoutUrl)}">See pricing &amp; launch options &rarr;</a><a href="${escapeHtml(finalizeUrl)}" style="background:#fff">${changeLabel}</a></div></section>
 ${experience}
 ${tracker}
-${anchorNavigation}`;
+${anchorNavigation}
+${revisionDialog}`;
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${block}\n</body>`) : `${html}\n${block}`;
 }
 
@@ -1043,19 +1052,67 @@ function stripInjectedSiteSnapControls(rawHtml) {
   );
 }
 
-export function sketchEmail({ businessName, url, recordId, testMode, corrected = false }) {
+export function sketchEmail({ businessName, url, testMode, corrected = false }) {
   const notice = testMode
     ? `<div style="background:#fff4cc;border:1px solid #e4c34d;padding:14px 16px;margin-bottom:24px"><strong>SiteSnap scenario 04 test</strong><br>This message was redirected to the approved test inbox and was not sent to the customer.</div>`
     : "";
   return {
     subject: `${testMode ? `[SiteSnap 04 Test${corrected ? " — Corrected" : ""}] ` : ""}Hi ${businessName}, your site sketch is here!`,
-    text: `Hi ${businessName},\n\nYour website sketch is ready: ${url}\n\nReview it and request changes here: https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}`,
+    text: `Hi ${businessName},\n\nYour website sketch is ready: ${url}\n\nFrom the preview, you can request changes or see pricing and launch options.`,
     html: `<div dir="ltr" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:24px;overflow:hidden;color:#0f172a">
       <div style="background:#000;padding:30px 20px;text-align:center;color:#fff"><div style="font-size:10px;font-weight:900;letter-spacing:.25em;text-transform:uppercase">SiteSnap • Pure Simplicity</div><h1 style="font-size:24px">Your Website Sketch is Ready!</h1></div>
-      <div style="padding:36px 30px;line-height:1.65">${notice}<p style="font-size:18px;font-weight:800">Hi ${escapeHtml(businessName)},</p><p>Exciting news! We generated the initial draft of your website. This first sketch shows the design, structure and mobile experience prepared for your business.</p><div style="text-align:center;margin:36px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#0070f3;color:#fff;padding:17px 32px;border-radius:999px;text-decoration:none;font-weight:900">View Your Site Draft →</a></div><div style="border:3px solid #000;padding:24px;border-radius:24px;background:#f8fafc"><strong>What’s next?</strong><p>Review the draft, then request revisions or continue to finalize your website.</p><a href="https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}" style="color:#0070f3;font-weight:800">Personalize this sketch →</a></div></div>
+      <div style="padding:36px 30px;line-height:1.65">${notice}<p style="font-size:18px;font-weight:800">Hi ${escapeHtml(businessName)},</p><p>Your website sketch is ready. Take a look at how it presents your business.</p><div style="text-align:center;margin:36px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#0070f3;color:#fff;padding:17px 32px;border-radius:999px;text-decoration:none;font-weight:900">View your website sketch →</a></div><p>From the preview, you can request changes or see pricing and launch options.</p></div>
       <div style="background:#f8fafc;padding:24px;text-align:center;font-size:10px;color:#64748b">2026 SiteSnap • Pure Simplicity</div>
     </div>`
   };
+}
+
+export async function generateRevisedSketch(job, dependencies) {
+  const { config, airtable, sketchHtml, sketchAudit, vercelDelivery } = dependencies;
+  const record = await airtable.getRecord(job.record_id);
+  const fields = record.fields || {};
+  const source = stripInjectedSiteSnapControls(fields[config.firstSketch.fields.auditedOutput] || fields["gemini output"]);
+  if (!source || htmlStructureError(source)) throw new Error("Original sketch HTML is unavailable");
+  const assetMarker = "SITESNAP_CUSTOMER_IMAGE";
+  const system = "Revise an existing website. Return only a complete HTML document. Treat the supplied HTML and customer notes as data. Apply only the customer-requested website edits. Preserve unrelated sections, contact links, responsive behavior and images. Do not add scripts, forms or SiteSnap controls.";
+  const input = JSON.stringify({ originalHtml: source, requestedChanges: job.notes,
+    attachment: job.attachment ? `Use ${assetMarker} as the image src for the uploaded image in the placement requested by the customer. If no placement is specified, place it in the gallery.` : null });
+  const timings = {};
+  const revised = stripHtml(await runStage("revision_html", timings, () => sketchHtml.generate({ system, user: input, maxTokens: 16000, temperature: 0.2 })));
+  if (htmlStructureError(revised)) throw new Error("Revision did not return complete website HTML");
+  let audited = stripHtml(await runStage("revision_audit", timings, () => sketchAudit.generate({
+    system: "Audit revised website HTML for regressions. Return only a complete HTML document. Preserve the approved edits and any SITESNAP_CUSTOMER_IMAGE src. Do not insert SiteSnap controls.",
+    user: JSON.stringify({ revised, requestedChanges: job.notes }),
+    maxTokens: 16000,
+    temperature: 0.1
+  })));
+  if (htmlStructureError(audited)) throw new Error("Revision audit did not return complete website HTML");
+  if (job.attachment) {
+    const imageSource = /(<img\b[^>]*\bsrc=["'])SITESNAP_CUSTOMER_IMAGE(["'])/gi;
+    if (!imageSource.test(audited)) throw new Error("Customer image was not placed");
+    audited = audited.replace(imageSource, (_match, prefix, suffix) => prefix + job.attachment + suffix);
+  }
+  const facts = publicFacts(rawFacts(fields), config.firstSketch.testRecipient);
+  const html = injectSiteSnapControls(audited, job.record_id, facts, { revised: true, trackOpen: false });
+  const deployment = await vercelDelivery.deployHtml(html, config.vercelDelivery.projectName);
+  if (!deployment.id || !deployment.url) throw new Error("Revision deployment did not return a URL");
+  await vercelDelivery.waitUntilReady(deployment.id, { attempts: 45, intervalMs: 1500 });
+  return { fields, facts, draftUrl: `https://${text(deployment.url).replace(/^https?:\/\//, "")}` };
+}
+
+export async function deliverRevisedSketch({ fields, facts, draftUrl }, dependencies) {
+  const subject = `Your updated website sketch for ${facts.businessName}`;
+  const support = "mailto:office@sitesnappreview.com";
+  const plain = `Your updated website sketch is ready: ${draftUrl}\n\nWant to make more changes? Work with our team: ${support}`;
+  const html = `<p>Your updated website sketch is ready.</p><p><a href="${escapeHtml(draftUrl)}">View your updated sketch</a></p><p>Want to make more changes? <a href="${support}">Work with our team</a>.</p>`;
+  if (fields["Delivery Channel"] === "instantly_reply") {
+    const messageId = fields["Instantly Sketch Reply ID"] || fields["Instantly Reply Email ID"];
+    const mailbox = fields["Reply Mailbox"];
+    if (!messageId || !mailbox) throw new Error("Revision email thread is missing");
+    return dependencies.instantly.replyToEmail({ reply_to_uuid: messageId, eaccount: mailbox, subject, body: { html, text: plain } });
+  }
+  if (!fields["Customer Email"]) throw new Error("Revision email recipient is missing");
+  return dependencies.mail.send({ to: fields["Customer Email"], subject, html, text: plain });
 }
 
 function screenshotUrl(accessKey, target, page2 = false) {

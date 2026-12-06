@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Request changes | SiteSnap</title>
+  <style>
+    body{margin:0;background:#f9fafb;color:#0f172a;font:16px/1.5 Inter,system-ui,sans-serif}
+    main{max-width:36rem;margin:2rem auto;padding:clamp(1rem,5vw,2rem);background:#fff;border-top:5px solid #0070f3;border-radius:24px}
+    h1{line-height:1.1}
+    label,textarea,input{display:block;margin:.5rem 0}
+    textarea{box-sizing:border-box;width:100%;padding:.75rem;border:1px solid #94a3b8;border-radius:12px;font:inherit}
+    summary{color:#0754a9;cursor:pointer}
+    button{margin-top:1rem;min-height:44px;border:0;border-radius:999px;background:#0070f3;color:white;padding:.7rem 1rem;font-weight:700}
+    button:disabled{opacity:.6}
+  </style>
+</head>
+<body>
+  <main>
+    <strong>SiteSnap</strong>
+    <h1>What would you like to change?</h1>
+    <form id="changes">
+      <label for="notes">Your changes</label>
+      <textarea id="notes" required maxlength="4000" rows="4" placeholder="For example, replace the logo or update our phone number."></textarea>
+      <label for="image">Attach a logo or photo (optional, up to 2 MB)</label>
+      <input id="image" type="file" accept="image/png,image/jpeg,image/webp">
+      <details>
+        <summary>Planning a bigger redesign?</summary>
+        <label for="audience">Who should the site speak to?</label>
+        <textarea id="audience" maxlength="600" rows="2"></textarea>
+        <label for="design">What should the new design feel like?</label>
+        <textarea id="design" maxlength="600" rows="2"></textarea>
+        <label for="content">What content should we add or remove?</label>
+        <textarea id="content" maxlength="650" rows="2"></textarea>
+      </details>
+      <button type="submit">Send change request →</button>
+    </form>
+    <p id="status" role="status"></p>
+    <p><a href="/personal-support" target="_blank" rel="noopener">Work with our team</a></p>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    const form = document.getElementById('changes');
+    const status = document.getElementById('status');
+    const button = form.querySelector('button');
+    const notesField = document.getElementById('notes');
+    const imageField = document.getElementById('image');
+    const extraFields = ['audience', 'design', 'content'].map(id => document.getElementById(id));
+    if (!params.get('record_id') || !token) {
+      form.hidden = true;
+      status.textContent = 'Open the change form from your original website sketch.';
+    }
+    function readImage(file) {
+      if (!file) return Promise.resolve(null);
+      if (file.size > 2 * 1024 * 1024) return Promise.reject(new Error('Choose an image no larger than 2 MB.'));
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('The image could not be read.'));
+        reader.readAsDataURL(file);
+      });
+    }
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      button.disabled = true;
+      status.textContent = 'Sending your request…';
+      try {
+        const notes = [notesField.value.trim(), ...extraFields.filter(field => field.value.trim())
+          .map(field => field.labels[0].textContent + ' ' + field.value.trim())].join('\n\n');
+        const response = await fetch('/api/05-sketch-revision', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ record_id: params.get('record_id'), token, notes, attachment: await readImage(imageField.files[0]) })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.queued) throw new Error(result.error || 'Your request could not be sent.');
+        form.reset();
+        form.hidden = true;
+        status.textContent = 'Request received. We’ll email you when your updated sketch is ready.';
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

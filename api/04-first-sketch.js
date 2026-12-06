@@ -2,6 +2,9 @@ import { repairFirstSketchTest, resendFirstSketchTestEmail, runFirstSketch, runF
 import { simulatePositiveReplyTest } from "../server/lead-dashboard.js";
 import { verifyGitHubOidcToken } from "../server/overture-handler.js";
 import { createRuntimeDependencies } from "../server/runtime.js";
+import { deliverRevisedSketch, generateRevisedSketch } from "../server/first-sketch.js";
+import { processRevisionQueue, revisionDatabase } from "../server/sketch-revision.js";
+import revisionIntake from "../server/sketch-revision-intake.js";
 
 async function authorized(request) {
   const secret = request.method === "GET" ? process.env.CRON_SECRET : process.env.LOCAL_TELEGRAM_RELAY_SECRET;
@@ -23,6 +26,7 @@ async function authorized(request) {
 }
 
 export default async function firstSketchHandler(request, response) {
+  if (request.query?.mode === "revision_intake") return revisionIntake(request, response);
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   const origin = String(request.headers?.origin || "");
@@ -108,7 +112,14 @@ export default async function firstSketchHandler(request, response) {
       notifications: true,
       instantly: request.method === "GET"
     });
-    const result = testMode && request.body?.repair_url
+    const result = request.method === "GET" && request.query?.mode === "revisions"
+      ? process.env.SCENARIO_05_MODE === "live"
+        ? await processRevisionQueue(revisionDatabase(), {
+            generate: job => generateRevisedSketch(job, dependencies),
+            deliver: sketch => deliverRevisedSketch(sketch, dependencies)
+          })
+        : { processed: 0, status: "disabled" }
+      : testMode && request.body?.repair_url
       ? await repairFirstSketchTest(dependencies, {
           recordId: request.body?.record_id,
           sourceUrl: request.body?.repair_url
@@ -126,6 +137,12 @@ export default async function firstSketchHandler(request, response) {
             retryEmail: !testMode && request.body?.retry_email === true
           })
         : await runFirstSketchQueue(dependencies, { cutoverAt: process.env.SCENARIO_04_CUTOVER_AT });
+    if (request.method === "GET" && !request.query?.mode && !result.processed && process.env.SCENARIO_05_MODE === "live") {
+      result.revision = await processRevisionQueue(revisionDatabase(), {
+        generate: job => generateRevisedSketch(job, dependencies),
+        deliver: sketch => deliverRevisedSketch(sketch, dependencies)
+      });
+    }
     console.log(JSON.stringify({ event: "scenario_04_completed", ...result }));
     return response.status(200).json(result);
   } catch (error) {

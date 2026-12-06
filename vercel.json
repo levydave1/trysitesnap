@@ -1,7 +1,23 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/Final-Polish",
+      "destination": "/personal-support",
+      "permanent": false
+    },
+    {
+      "source": "/exfinalize",
+      "destination": "/personal-support",
+      "permanent": false
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/api/05-sketch-revision",
+      "destination": "/api/04-first-sketch?mode=revision_intake"
+    },
     {
       "source": "/api/overture-leads",
       "destination": "/api/02-email-preview-test?pipeline=overture"

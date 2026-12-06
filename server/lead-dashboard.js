@@ -792,6 +792,13 @@ export async function leadDashboardHandler(request, response) {
       console.log(JSON.stringify({ event: "positive_reply_dashboard_test_completed", ...result }));
       return response.status(200).json(result);
     }
+    if (request.method === "GET" && action === "sketch_revision_status") {
+      const recordId = text(request.query?.record_id);
+      if (!/^rec[a-z0-9]{10,40}$/i.test(recordId)) {
+        return response.status(400).json({ success: false, code: "INVALID_RECORD_ID" });
+      }
+      return response.status(200).json({ success: true, revision: await revisionStatus(revisionDatabase(), recordId) });
+    }
     if (request.method === "POST" && action === "first_sketch_test") {
       if (request.body?.confirm !== "GENERATE_FIRST_SKETCH_TEST") {
         return response.status(400).json({ success: false, code: "FIRST_SKETCH_TEST_CONFIRMATION_REQUIRED" });
@@ -934,3 +941,4 @@ export async function leadDashboardHandler(request, response) {
     });
   }
 }
+import { revisionDatabase, revisionStatus } from "./sketch-revision.js";

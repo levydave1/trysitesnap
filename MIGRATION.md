@@ -1,5 +1,13 @@
 # Make migration status
 
+## Scenario 05 native rollout
+
+- Apply `ops/sketch-revisions.sql` to the SiteSnap Neon database before enabling intake.
+- Configure a dedicated `SKETCH_REVISION_SECRET` for production. Set `SCENARIO_05_MODE=live` only after the database and first-sketch queue credentials are ready. Newly generated production sketches then open the native SiteSnap form. The optional redesign questions and the short request use the same queue and allow one request per sketch.
+- The existing GitHub Actions queue processes one revision per run. Check its status by generation record ID under **סקיצה שנייה** in the dashboard. Check email delivery before recovering a job left in `sending` or `check_delivery`. Those jobs are not retried automatically.
+- Before retiring Make 05, exercise a fresh test lead and a small image through the full flow. Confirm the image appears on the deployed revision, purchases stay linked to the same record, the reply arrives in the original thread, and another submission is rejected.
+- Old sketches already sent with unsigned `/finalize` links still open the legacy questionnaire. Keep Make available for those links until their previews are refreshed or the customers receive replacement links. Do not route legacy questionnaire traffic to the native queue and Make at the same time.
+
 SiteSnap's migrated automations run as Vercel Functions and no longer depend on Make or on either local computer being online. The shared folder can be used from either computer for maintenance and deployments.
 
 ## Production status — 2026-07-16

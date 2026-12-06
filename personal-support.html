@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work with our team | SiteSnap</title>
+  <style>
+    body{margin:0;background:#f9fafb;color:#0f172a;font:16px/1.5 Inter,system-ui,sans-serif}
+    main{max-width:36rem;margin:3rem auto;padding:2rem;background:white;border-top:5px solid #0070f3;border-radius:24px}
+    h1{line-height:1.1}
+    a{display:inline-block;background:#0070f3;color:white;border-radius:999px;padding:.8rem 1.2rem;font-weight:700;text-decoration:none}
+    @media(max-width:42rem){main{margin:1rem}}
+  </style>
+</head>
+<body>
+  <main>
+    <strong>SiteSnap</strong>
+    <h1>Work with our team</h1>
+    <p>Tell us what you’d like to change next. Include a link to your website preview so we can review it with you.</p>
+    <a id="support-email" href="mailto:office@sitesnappreview.com">Email the SiteSnap team →</a>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const businessName = params.get('business_name');
+    if (businessName) {
+      const subject = encodeURIComponent('Website changes for ' + businessName);
+      document.getElementById('support-email').href += '?subject=' + subject;
+    }
+  </script>
+</body>
+</html>
