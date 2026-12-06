@@ -19,11 +19,15 @@ test("queued revision places the upload, publishes fixed controls and replies in
   const job = { record_id: recordId, notes: "Please replace our logo.", attachment: png };
   const queries = [];
   const calls = {};
-  const revised = document.replace("<h1>", '<img src="SITESNAP_CUSTOMER_IMAGE" alt="Acme logo"><h1>');
+  const revised = document.replace("<h1>", '<header class="brand"><img src="SITESNAP_CUSTOMER_IMAGE" alt="Acme logo"><a href="tel:+15035550178">503-555-0178</a></header><h1>');
   const dependencies = {
-    config: { firstSketch: { fields: { auditedOutput: "Original HTML" } }, vercelDelivery: { projectName: "preview" } },
-    airtable: { getRecord: async () => ({ fields: { "Original HTML": document, "Business Name": "Acme",
-      "Delivery Channel": "instantly_reply", "Instantly Sketch Reply ID": "original-thread", "Reply Mailbox": "business@example.test" } }) },
+    config: { airtable: { rawOutscraperTableId: "raw" }, firstSketch: { fields: { auditedOutput: "Original HTML" } },
+      vercelDelivery: { projectName: "preview" } },
+    airtable: {
+      getRecord: async () => ({ fields: { "Original HTML": document, "Business Name": "Acme", "Business ID": recordId,
+        "Delivery Channel": "instantly_reply", "Instantly Sketch Reply ID": "original-thread", "Reply Mailbox": "business@example.test" } }),
+      getRecordFromTable: async () => ({ fields: { City: "Portland", State: "OR", Phone: "503-555-0142" } })
+    },
     sketchHtml: { generate: async request => { calls.request = request; return revised; } },
     sketchAudit: { generate: async () => revised },
     vercelDelivery: {
@@ -44,7 +48,13 @@ test("queued revision places the upload, publishes fixed controls and replies in
   assert.match(calls.request.user, /replace our logo/);
   assert.equal(calls.request.user.includes(png), false);
   assert.equal(calls.html.includes(png), true);
-  assert.match(calls.html, /personal-support/);
+  assert.match(calls.html, /personal-support\?record_id=recABCDEFGHIJKLMN&amp;business_name=Acme/);
+  assert.match(calls.html, /searchParams\.set\("preview_url",preview\.href\)/);
+  assert.doesNotMatch(calls.html, /office@sitesnappreview\.com/);
+  assert.match(calls.html, /<header class="brand sitesnap-brand-header">/);
+  assert.match(calls.html, /id="sitesnap-location"/);
+  assert.match(calls.html, /href="tel:\+15035550178"/);
+  assert.doesNotMatch(calls.html, /tel:5035550142/);
   assert.match(calls.html, /checkout\?record_id=recABCDEFGHIJKLMN/);
   assert.equal(calls.ready, "deployment");
   assert.equal(calls.mail.reply_to_uuid, "original-thread");

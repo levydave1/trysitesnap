@@ -9,6 +9,7 @@
     main{max-width:36rem;margin:3rem auto;padding:2rem;background:white;border-top:5px solid #0070f3;border-radius:24px}
     h1{line-height:1.1}
     a{display:inline-block;background:#0070f3;color:white;border-radius:999px;padding:.8rem 1.2rem;font-weight:700;text-decoration:none}
+    #copy-address{vertical-align:middle;border:1px solid #cbd5e1;border-radius:8px;background:white;color:#0f172a;min-width:44px;min-height:44px;cursor:pointer}
     @media(max-width:42rem){main{margin:1rem}}
   </style>
 </head>
@@ -16,15 +17,54 @@
   <main>
     <strong>SiteSnap</strong>
     <h1>Work with our team</h1>
-    <p>Tell us what you’d like to change next. Include a link to your website preview so we can review it with you.</p>
+    <p id="support-intro">Tell us what you’d like to change next. If you start a new email yourself, include your business name or a link to your website preview.</p>
+    <p>Email us at <span id="support-address">office@sitesnappreview.com</span>
+      <button id="copy-address" type="button" aria-label="Copy support email address" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/></svg></button>
+      <span id="copy-status" role="status"></span>
+    </p>
     <a id="support-email" href="mailto:office@sitesnappreview.com">Email the SiteSnap team →</a>
   </main>
   <script>
     const params = new URLSearchParams(location.search);
-    const businessName = params.get('business_name');
-    if (businessName) {
-      const subject = encodeURIComponent('Website changes for ' + businessName);
-      document.getElementById('support-email').href += '?subject=' + subject;
+    const businessName = (params.get('business_name') || '').replace(/[\r\n]/g, ' ').trim().slice(0, 160);
+    const recordId = params.get('record_id') || '';
+    function siteSnapPreview(value) {
+      try {
+        const url = new URL(value);
+        const allowedHost = /^(?:corp-(?:re-)?preview(?:-[a-z0-9-]+)?\.vercel\.app|[a-z0-9-]+\.trysitesnap\.com)$/i.test(url.hostname);
+        return url.protocol === 'https:' && allowedHost && !url.username && !url.password ? url.origin + url.pathname : '';
+      } catch {
+        return '';
+      }
+    }
+    const preview = siteSnapPreview(params.get('preview_url')) || siteSnapPreview(document.referrer);
+    const address = document.getElementById('support-address');
+    const copyButton = document.getElementById('copy-address');
+    const copyStatus = document.getElementById('copy-status');
+    copyButton.hidden = false;
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(address.textContent);
+        copyStatus.textContent = 'Copied';
+      } catch {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(address);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copyStatus.textContent = 'Address selected. Use your device’s copy command.';
+      }
+    });
+    const details = [
+      businessName && 'Business: ' + businessName,
+      /^rec[a-z0-9]{10,40}$/i.test(recordId) && 'SiteSnap reference: ' + recordId,
+      preview && 'Website preview: ' + preview
+    ].filter(Boolean);
+    if (details.length) {
+      const subject = businessName ? 'Website changes for ' + businessName : 'SiteSnap website changes';
+      const body = ['Hi SiteSnap team,', '', 'I’d like help with these changes:', '', '', ...details].join('\r\n');
+      document.getElementById('support-email').href += '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+      document.getElementById('support-intro').textContent = 'Tell us what you’d like to change next. The email button adds your site details for us.';
     }
   </script>
 </body>

@@ -382,18 +382,19 @@ function heroMotionMode(recordId, businessName) {
   return hash % 2 ? "mosaic" : "drift";
 }
 
-function normalizeGeneratedHtml(rawHtml, facts, suppressedEmails = []) {
+function normalizeGeneratedHtml(rawHtml, facts, suppressedEmails = [], { preservePhone = false } = {}) {
   const phone = localUsPhone(facts.phone);
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
   let mapInserted = false;
-  let html = cleanHtml(rawHtml)
-    .replace(/\+1(?=\s*\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4})/g, "")
+  const source = cleanHtml(rawHtml);
+  let html = (preservePhone ? source : source.replace(/\+1(?=\s*\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4})/g, ""))
     .replace(/<form\b[\s\S]*?<\/form>/gi, () => {
       if (!location || mapInserted) return "";
       mapInserted = true;
       return `<div class="sitesnap-inline-map" data-sitesnap-map><iframe title="Map for ${escapeHtml(facts.businessName)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=${encodeURIComponent(location)}&output=embed"></iframe></div>`;
     })
     .replace(/<header\b([^>]*)>/i, (tag, attributes) => {
+      if (/\bsitesnap-brand-header\b/.test(attributes)) return tag;
       if (/\bclass\s*=\s*["']/i.test(attributes)) {
         return tag.replace(/(\bclass\s*=\s*["'])([^"']*)/i, "$1$2 sitesnap-brand-header");
       }
@@ -419,13 +420,13 @@ function normalizeGeneratedHtml(rawHtml, facts, suppressedEmails = []) {
         ? normalized
         : normalized.replace(/^<img/i, '<img onerror="this.remove()"');
     });
-  if (phone.digits) {
+  if (phone.digits && !preservePhone) {
     html = html.replace(/href\s*=\s*(["'])tel:[^"']*\1/gi, `href="tel:${phone.digits}"`);
   }
   if (mapInserted || /data-sitesnap-map/i.test(html)) {
     html = html.replace(/Request\s+(?:a\s+)?Free\s+Quote/gi, "Find Us");
   }
-  for (const email of suppressedEmails.map(text).filter(Boolean)) {
+  for (const email of suppressedEmails.map(value => text(value)).filter(Boolean)) {
     const escaped = regexEscape(email);
     html = html
       .replace(new RegExp(`<a\\b[^>]*href\\s*=\\s*["']mailto:${escaped}[^"']*["'][^>]*>[\\s\\S]*?<\\/a>`, "gi"), "")
@@ -898,7 +899,7 @@ function stockSearchQuery(facts) {
 }
 
 function injectSiteSnapControls(rawHtml, recordId, facts, { trackOpen = true, testMode = false, testSecret = "", suppressedEmails = [], revised = false } = {}) {
-  const html = revised ? cleanHtml(rawHtml) : normalizeGeneratedHtml(rawHtml, facts, suppressedEmails);
+  const html = normalizeGeneratedHtml(rawHtml, facts, suppressedEmails, { preservePhone: revised });
   const heroMotion = heroMotionMode(recordId, facts.businessName);
   const category = html.match(/<template id="sitesnap-category-note">\s*([\s\S]*?)\s*<\/template>/i)?.[1] || "This design was tailored to the business category, local audience and verified brand cues.";
   const location = text(facts.address) || [facts.city, facts.state].filter(Boolean).join(", ");
@@ -921,10 +922,13 @@ ${tracker}
 ${anchorNavigation}`;
   void legacyBlock;
   const revisionKey = !testMode && !revised && process.env.SCENARIO_05_MODE === "live" ? revisionToken(recordId) : "";
-  const finalizeUrl = revised ? "https://trysitesnap.com/personal-support" : revisionKey
+  const finalizeUrl = revised
+    ? `https://trysitesnap.com/personal-support?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`
+    : revisionKey
     ? `https://trysitesnap.com/request-changes?record_id=${encodeURIComponent(recordId)}#token=${revisionKey}`
     : `https://trysitesnap.com/finalize?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`;
   const changeLabel = revised ? "Work with our team" : "Request changes";
+  const supportContext = revised ? `<script data-sitesnap-support-context>(function(){const preview=new URL(location.href);preview.search="";preview.hash="";document.querySelectorAll("#finalize-section a,#sitesnap-design-notes a").forEach(function(link){const destination=new URL(link.href);if(destination.origin!=="https://trysitesnap.com"||destination.pathname!=="/personal-support")return;destination.searchParams.set("preview_url",preview.href);link.href=destination.href})})();</script>` : "";
   const revisionDialog = revisionKey ? `<dialog id="sitesnap-revision-dialog" aria-label="Request changes" style="width:min(95%,680px);max-height:90vh;padding:12px;border:0;border-radius:24px;background:#f9fafb"><form method="dialog" style="text-align:right"><button aria-label="Close change request" style="min-width:44px;min-height:44px">×</button></form><iframe title="Request changes" referrerpolicy="no-referrer" style="display:block;width:100%;height:min(68vh,680px);border:0"></iframe></dialog>
 <script data-sitesnap-revision>(function(){const dialog=document.getElementById("sitesnap-revision-dialog");const frame=dialog.querySelector("iframe");document.addEventListener("click",function(event){const link=event.target.closest("a");if(!link||link.pathname!=="/request-changes"||typeof dialog.showModal!=="function"||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();if(!frame.src)frame.src=link.href;dialog.showModal()})})();</script>` : "";
   const checkoutUrl = `https://trysitesnap.com/checkout?record_id=${encodeURIComponent(recordId)}&business_name=${encodeURIComponent(facts.businessName)}`;
@@ -1020,7 +1024,8 @@ ${mapBlock}
 ${experience}
 ${tracker}
 ${anchorNavigation}
-${revisionDialog}`;
+${revisionDialog}
+${supportContext}`;
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${block}\n</body>`) : `${html}\n${block}`;
 }
 
@@ -1092,8 +1097,14 @@ export async function generateRevisedSketch(job, dependencies) {
     if (!imageSource.test(audited)) throw new Error("Customer image was not placed");
     audited = audited.replace(imageSource, (_match, prefix, suffix) => prefix + job.attachment + suffix);
   }
-  const facts = publicFacts(rawFacts(fields), config.firstSketch.testRecipient);
-  const html = injectSiteSnapControls(audited, job.record_id, facts, { revised: true, trackOpen: false });
+  const businessId = text(fields["Business ID"]);
+  const business = recordIdPattern.test(businessId)
+    ? await airtable.getRecordFromTable(config.airtable.rawOutscraperTableId, businessId)
+    : null;
+  const facts = publicFacts(rawFacts({ ...fields, ...business?.fields }), config.firstSketch.testRecipient);
+  const html = injectSiteSnapControls(audited, job.record_id, facts, {
+    revised: true, trackOpen: false, suppressedEmails: [config.firstSketch.testRecipient]
+  });
   const deployment = await vercelDelivery.deployHtml(html, config.vercelDelivery.projectName);
   if (!deployment.id || !deployment.url) throw new Error("Revision deployment did not return a URL");
   await vercelDelivery.waitUntilReady(deployment.id, { attempts: 45, intervalMs: 1500 });
