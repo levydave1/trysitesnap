@@ -1,23 +1,51 @@
 import { chromium } from "playwright";
 
 const endpoint = process.env.SITE_QUALITY_URL || "https://trysitesnap.com/api/overture-leads";
-const token = String(process.env.OVERTURE_INGEST_SECRET || "").trim();
+let token = String(process.env.OVERTURE_INGEST_SECRET || "").trim();
 const limit = Math.max(1, Math.min(100, Number(process.env.SITE_QUALITY_LIMIT) || 50));
 const dryRun = String(process.env.SITE_QUALITY_DRY_RUN || "false").toLowerCase() === "true";
 const retryErrors = String(process.env.SITE_QUALITY_RETRY_ERRORS || "false").toLowerCase() === "true";
 const scope = String(process.env.SITE_QUALITY_SCOPE || "overture").toLowerCase() === "backlog" ? "backlog" : "overture";
 if (!token) throw new Error("OVERTURE_INGEST_SECRET is required");
 
-async function api(payload) {
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(120_000)
+async function refreshGitHubOidcToken() {
+  const requestUrl = String(process.env.ACTIONS_ID_TOKEN_REQUEST_URL || "").trim();
+  const requestToken = String(process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN || "").trim();
+  if (!requestUrl || !requestToken) return "";
+  const url = new URL(requestUrl);
+  url.searchParams.set("audience", "sitesnap-overture");
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${requestToken}` },
+    signal: AbortSignal.timeout(30_000)
   });
   const body = await response.json().catch(() => ({}));
-  if (response.status >= 300 && response.status !== 207) throw new Error(`Site-quality API ${response.status}: ${JSON.stringify(body).slice(0, 500)}`);
-  return body;
+  if (!response.ok || !body.value) {
+    throw new Error(`GitHub OIDC refresh failed (${response.status})`);
+  }
+  return String(body.value).trim();
+}
+
+async function api(payload) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120_000)
+    });
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 401 && attempt === 0) {
+      const refreshed = await refreshGitHubOidcToken();
+      if (refreshed) {
+        token = refreshed;
+        console.log(JSON.stringify({ stage: "site_quality_auth_refreshed" }));
+        continue;
+      }
+    }
+    if (response.status >= 300 && response.status !== 207) throw new Error(`Site-quality API ${response.status}: ${JSON.stringify(body).slice(0, 500)}`);
+    return body;
+  }
+  throw new Error("Site-quality API authentication retry was exhausted");
 }
 
 function normalizedUrl(value) {

@@ -424,3 +424,76 @@ test("only a current verified lead with a stored draft is uploaded to Instantly"
   assert.equal(calls[1][3][config.airtable.emailThreadFields.status], "queued");
   assert.equal(calls[2][3]["Cold Outreach Queue"], "queued_in_instantly");
 });
+
+test("a legacy RECEIVING result can never be uploaded to Instantly", async () => {
+  let instantlyCalls = 0;
+  const legacy = raw("rec01", {
+    Email: "owner@acme.test",
+    "Lead Decision": "approved",
+    "Email Eligible": "yes",
+    "Email Validation Status": "RECEIVING",
+    "Email Validation Provider": "outscraper"
+  });
+  const draft = {
+    id: "recDraft",
+    createdTime: "2026-11-29T09:00:00Z",
+    fields: {
+      "Business ID": [legacy.id],
+      "To Email": "owner@acme.test",
+      Subject: "Acme homepage",
+      Body: "This draft must remain blocked",
+      "Reply Status": "draft",
+      "Draft Prompt Version": backlogDraftVersion
+    }
+  };
+  const result = await uploadPreparedBacklogDrafts({
+    config,
+    data: {
+      async listRecords(tableId) { return tableId === config.airtable.rawOutscraperTableId ? [legacy] : [draft]; },
+      async updateRecordInTable() { throw new Error("must not update"); }
+    },
+    instantly: {
+      async createLead() { instantlyCalls += 1; return { id: "must-not-exist" }; },
+      async listLeads() { instantlyCalls += 1; return { items: [] }; }
+    }
+  }, { now: new Date("2026-11-29T10:00:00Z") });
+  assert.equal(result.selected, 0);
+  assert.equal(result.uploaded, 0);
+  assert.equal(instantlyCalls, 0);
+});
+
+test("GOOD without a provider and recent verification timestamp stays blocked", async () => {
+  let instantlyCalls = 0;
+  const incomplete = raw("rec01", {
+    Email: "owner@acme.test",
+    "Lead Decision": "approved",
+    "Email Eligible": "yes",
+    "Email Validation Status": "GOOD"
+  });
+  const draft = {
+    id: "recDraft",
+    createdTime: "2026-11-29T09:00:00Z",
+    fields: {
+      "Business ID": [incomplete.id],
+      "To Email": "owner@acme.test",
+      Subject: "Acme homepage",
+      Body: "This draft must remain blocked",
+      "Reply Status": "draft",
+      "Draft Prompt Version": backlogDraftVersion
+    }
+  };
+  const result = await uploadPreparedBacklogDrafts({
+    config,
+    data: {
+      async listRecords(tableId) { return tableId === config.airtable.rawOutscraperTableId ? [incomplete] : [draft]; },
+      async updateRecordInTable() { throw new Error("must not update"); }
+    },
+    instantly: {
+      async createLead() { instantlyCalls += 1; return { id: "must-not-exist" }; },
+      async listLeads() { instantlyCalls += 1; return { items: [] }; }
+    }
+  }, { now: new Date("2026-11-29T10:00:00Z") });
+  assert.equal(result.selected, 0);
+  assert.equal(result.uploaded, 0);
+  assert.equal(instantlyCalls, 0);
+});
