@@ -133,6 +133,9 @@
     text-align: left;
 }
 
+.comparison-credit { display: block; margin-top: 0.45rem; font-size: 0.72rem; font-weight: 500; }
+.comparison-credit a { text-decoration: underline; }
+
 .steps-section { padding: 4.5rem 1.5rem; }
 .steps-section h2 { text-align: center; }
 .steps-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; margin-top: 2rem; counter-reset: step; }
