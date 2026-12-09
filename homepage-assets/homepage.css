@@ -23,6 +23,80 @@
 .examples-link { color: #0759ba; font-weight: 800; text-underline-offset: 0.2em; }
 .examples-link:hover { text-decoration: underline; }
 
+.included-layout { display: grid; gap: 2rem; }
+.included-layout > * { min-width: 0; }
+.walkthrough-frame {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border-radius: 1.5rem;
+    background: #0f172a;
+    box-shadow: 0 16px 40px rgb(15 23 42 / 18%);
+}
+
+.walkthrough-frame > :not([hidden]), .walkthrough-trigger img {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.walkthrough-trigger { position: relative; color: white; }
+.walkthrough-trigger img { object-fit: cover; }
+.walkthrough-trigger:focus-visible, .walkthrough-frame video:focus-visible {
+    outline: 3px solid #60a5fa;
+    outline-offset: -4px;
+}
+
+.walkthrough-play {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    translate: -50% -50%;
+    display: grid;
+    place-items: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: 50%;
+    background: #0759ba;
+    box-shadow: 0 4px 18px rgb(15 23 42 / 36%);
+}
+
+.walkthrough-play::before {
+    content: '';
+    margin-left: 0.2rem;
+    border-block: 0.53rem solid transparent;
+    border-left: 0.85rem solid white;
+}
+
+.walkthrough-trigger:hover .walkthrough-play { background: #03468f; }
+.walkthrough-label {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1.6rem 1rem 0.85rem;
+    background: linear-gradient(transparent, rgb(15 23 42 / 94%));
+    font-size: 0.875rem;
+    font-weight: 800;
+    text-align: left;
+}
+
+.walkthrough-label span { flex: none; }
+.walkthrough-status { margin-top: 0.75rem; color: #475569; font-size: 0.875rem; }
+
+@media (min-width: 768px) {
+    .included-layout {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-areas: 'video title' 'video features';
+        column-gap: clamp(2rem, 5vw, 4rem);
+        row-gap: 3rem;
+    }
+
+    .included-title { grid-area: title; }
+    .included-features { grid-area: features; }
+    .walkthrough { grid-area: video; align-self: center; }
+}
+
 .comparison-section {
     padding: 4.5rem 1.5rem;
     scroll-margin-top: 1rem;

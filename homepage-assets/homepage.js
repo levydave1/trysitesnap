@@ -119,3 +119,27 @@ mobileLayout.addEventListener('change', () => {
     if (galleryIsNear) preloadGallery();
     if (zoomDialog.open) renderZoom(activeExample);
 });
+
+const walkthrough = document.querySelector('.walkthrough');
+const walkthroughButton = walkthrough.querySelector('.walkthrough-trigger');
+const walkthroughVideo = walkthrough.querySelector('video');
+const walkthroughStatus = walkthrough.querySelector('.walkthrough-status');
+
+walkthroughButton.addEventListener('click', () => {
+    walkthroughStatus.hidden = true;
+    walkthroughButton.hidden = true;
+    walkthroughVideo.hidden = false;
+    walkthroughVideo.poster = walkthroughButton.querySelector('img').currentSrc;
+    walkthroughVideo.src = walkthrough.dataset.videoSrc;
+    walkthroughVideo.focus({ preventScroll: true });
+    walkthroughVideo.play().catch(() => {
+        // The native play control remains available if playback was interrupted.
+    });
+});
+
+walkthroughVideo.addEventListener('error', () => {
+    walkthroughVideo.hidden = true;
+    walkthroughButton.hidden = false;
+    walkthroughStatus.hidden = false;
+    walkthroughButton.focus({ preventScroll: true });
+});
