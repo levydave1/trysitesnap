@@ -499,18 +499,22 @@ async function mapConcurrent(items, concurrency, operation) {
 export async function enrichOvertureEmails(dependencies, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const tableId = dependencies.config.airtable.rawOutscraperTableId;
-  const records = options.records || await dependencies.data.listRecords(tableId, { fields: [
+  const fields = [
     "Source System", "Lead Status", "Lead Decision", "Business Name", "Email", "Website",
     "About JSON", "Raw Row JSON", "Social Profiles JSON", "Email Source URL",
     "Email Enrichment Status", "Email Enrichment Checked At", "Email Enrichment Attempts",
     "Email Validation Status", "Email Validation Provider", "Email Validation Checked At",
     "Email Validation Raw JSON", "Email Catch All", "Email Disposable", "Email Risky"
-  ] });
-  const selected = selectEnrichmentCandidates(records, { ...options, now });
+  ];
+  const snapshot = !options.records && typeof dependencies.data.enrichmentSnapshot === "function"
+    ? await dependencies.data.enrichmentSnapshot(tableId, { fields, limit: options.limit, now })
+    : null;
+  const records = options.records || snapshot?.records || await dependencies.data.listRecords(tableId, { fields });
+  const selected = snapshot ? records : selectEnrichmentCandidates(records, { ...options, now });
   const emailOwners = new Map();
-  for (const record of records) {
-    const email = normalizeEmail(record.fields?.Email);
-    if (email && !emailOwners.has(email)) emailOwners.set(email, record.id);
+  for (const owner of snapshot?.emailOwners || records) {
+    const email = normalizeEmail(owner.email || owner.fields?.Email);
+    if (email && !emailOwners.has(email)) emailOwners.set(email, owner.id);
   }
   const context = { emailOwners };
   const summary = { success: true, dryRun: Boolean(options.dryRun), selected: selected.length, found: 0, notFound: 0, duplicates: 0, errors: 0, updated: 0, results: [] };

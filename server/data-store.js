@@ -191,6 +191,218 @@ export function createPostgresDataClient({
     return records.map((record) => projectRecord(record, options, fieldNamesByTable, tableId));
   }
 
+  async function listRecordsByIds(tableId, recordIds, options = {}) {
+    const ids = [...new Set((recordIds || []).map((id) => String(id || "").trim()).filter(Boolean))];
+    if (!ids.length) return [];
+    if (ids.length > 1000) throw new Error("Data-store ID lookup is limited to 1000 records");
+    const requestedNames = (options.fields || []).map((field) =>
+      canonicalFieldName(fieldNamesByTable, tableId, field)
+    );
+    const rows = requestedNames.length
+      ? resultRows(await query(
+          `SELECT id, created_at,
+            COALESCE((
+              SELECT jsonb_object_agg(entry.key, entry.value)
+              FROM jsonb_each(fields) AS entry
+              WHERE entry.key IN (SELECT jsonb_array_elements_text($3::jsonb))
+            ), '{}'::jsonb) AS fields
+           FROM sitesnap_records
+           WHERE table_id=$1 AND id=ANY($2::text[])
+           ORDER BY created_at ASC, id ASC`,
+          [tableId, ids, JSON.stringify(requestedNames)]
+        ))
+      : resultRows(await query(
+          `SELECT id, fields, created_at
+           FROM sitesnap_records
+           WHERE table_id=$1 AND id=ANY($2::text[])
+           ORDER BY created_at ASC, id ASC`,
+          [tableId, ids]
+        ));
+    return rows.map(rowRecord).map((record) => projectRecord(record, options, fieldNamesByTable, tableId));
+  }
+
+  async function nextFirstSketchQueueRecord(tableId, options = {}) {
+    const requestedNames = (options.fields || []).map((field) =>
+      canonicalFieldName(fieldNamesByTable, tableId, field)
+    );
+    const cutoverAt = isoTime(options.cutoverAt);
+    if (!cutoverAt) throw new Error("First-sketch cutover time is required");
+    const terminalStatuses = (options.terminalStatuses || ["sent", "rejected", "disqualified", "blocked"])
+      .map((status) => String(status || "").trim().toLowerCase())
+      .filter(Boolean);
+    const rows = resultRows(await query(
+      `SELECT id, created_at,
+        COALESCE((
+          SELECT jsonb_object_agg(entry.key, entry.value)
+          FROM jsonb_each(fields) AS entry
+          WHERE entry.key IN (SELECT jsonb_array_elements_text($2::jsonb))
+        ), '{}'::jsonb) AS fields
+       FROM sitesnap_records
+       WHERE table_id=$1
+         AND created_at>$3::timestamptz
+         AND COALESCE(fields->>'Business ID','') ~* '^rec[a-z0-9]{10,40}$'
+         AND LOWER(COALESCE(fields->>'Sketch Delivery Status',''))<>ALL($4::text[])
+       ORDER BY created_at ASC, id ASC
+       LIMIT 1`,
+      [tableId, JSON.stringify(requestedNames), cutoverAt, terminalStatuses]
+    ));
+    return rows.length ? projectRecord(rowRecord(rows[0]), options, fieldNamesByTable, tableId) : null;
+  }
+
+  async function coldOutreachSnapshot({ rawTableId, threadTableId, rawFields = [], threadFields = [], queuedSince }) {
+    const rawNames = rawFields.map((field) => canonicalFieldName(fieldNamesByTable, rawTableId, field));
+    const threadNames = threadFields.map((field) => canonicalFieldName(fieldNamesByTable, threadTableId, field));
+    const since = isoTime(queuedSince || new Date(Date.now() - 2 * 86_400_000));
+    const [rawRows, threadRows] = await Promise.all([
+      query(
+        `SELECT raw.id, raw.created_at,
+          COALESCE((
+            SELECT jsonb_object_agg(entry.key, entry.value)
+            FROM jsonb_each(raw.fields) AS entry
+            WHERE entry.key IN (SELECT jsonb_array_elements_text($3::jsonb))
+          ), '{}'::jsonb) AS fields
+         FROM sitesnap_records AS raw
+         WHERE raw.table_id=$1
+           AND LOWER(COALESCE(raw.fields->>'Source System',''))=ANY($2::text[])
+           AND COALESCE(raw.fields->>'Email','')<>''
+           AND LOWER(COALESCE(raw.fields->>'Cold Outreach Queue',''))<>ALL($4::text[])
+           AND LOWER(COALESCE(raw.fields->>'Lead Decision',''))<>ALL($5::text[])
+           AND LOWER(COALESCE(raw.fields->>'Email Status',''))<>ALL($5::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM sitesnap_records AS thread
+             WHERE thread.table_id=$6
+               AND LOWER(COALESCE(thread.fields->>'Reply Status',''))=ANY($7::text[])
+               AND (
+                 LOWER(COALESCE(thread.fields->>'To Email',''))=LOWER(COALESCE(raw.fields->>'Email',''))
+                 OR COALESCE(thread.fields->>'Business ID','')=raw.id
+                 OR POSITION('"' || raw.id || '"' IN COALESCE(thread.fields->>'Business ID',''))>0
+               )
+           )
+         ORDER BY raw.created_at ASC, raw.id ASC`,
+        [
+          rawTableId,
+          ["outscraper", "overture"],
+          JSON.stringify(rawNames),
+          ["queued_in_instantly", "duplicate_blocked", "rejected_verification", "missing_email"],
+          ["rejected", "invalid"],
+          threadTableId,
+          ["queued", "sent", "delivered", "replied"]
+        ]
+      ),
+      query(
+        `SELECT id, created_at,
+          COALESCE((
+            SELECT jsonb_object_agg(entry.key, entry.value)
+            FROM jsonb_each(fields) AS entry
+            WHERE entry.key IN (SELECT jsonb_array_elements_text($2::jsonb))
+          ), '{}'::jsonb) AS fields
+         FROM sitesnap_records
+         WHERE table_id=$1
+           AND (
+             LOWER(COALESCE(fields->>'Reply Status',''))='draft'
+             OR (
+               LOWER(COALESCE(fields->>'Reply Status',''))=ANY($3::text[])
+               AND COALESCE(fields->>'Queued At','')>=$4
+             )
+           )
+         ORDER BY created_at ASC, id ASC`,
+        [threadTableId, JSON.stringify(threadNames), ["queued", "sent", "delivered", "replied"], since]
+      )
+    ]);
+    return {
+      rawRecords: resultRows(rawRows).map(rowRecord),
+      threadRecords: resultRows(threadRows).map(rowRecord),
+      rawTableId,
+      threadTableId
+    };
+  }
+
+  async function enrichmentSnapshot(tableId, options = {}) {
+    const requestedNames = (options.fields || []).map((field) =>
+      canonicalFieldName(fieldNamesByTable, tableId, field)
+    );
+    const limit = Math.max(1, Math.min(25, Number(options.limit) || 15));
+    const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+    const oneDayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    const [candidateRows, ownerRows] = await Promise.all([
+      query(
+        `SELECT id, created_at,
+          COALESCE((
+            SELECT jsonb_object_agg(entry.key, entry.value)
+            FROM jsonb_each(fields) AS entry
+            WHERE entry.key IN (SELECT jsonb_array_elements_text($2::jsonb))
+          ), '{}'::jsonb) AS fields
+         FROM sitesnap_records
+         WHERE table_id=$1
+           AND LOWER(COALESCE(fields->>'Source System',''))='overture'
+           AND (
+             LOWER(COALESCE(fields->>'Lead Status',''))='candidate'
+             OR LOWER(COALESCE(fields->>'Lead Decision',''))='pending_enrichment'
+           )
+           AND NOT (
+             LOWER(COALESCE(fields->>'Email Enrichment Status',''))=ANY($3::text[])
+             AND COALESCE(fields->>'Email Enrichment Checked At','')>=$4
+           )
+           AND NOT (
+             LOWER(COALESCE(fields->>'Email Enrichment Status',''))='error'
+             AND COALESCE(fields->>'Email Enrichment Checked At','')>=$5
+           )
+         ORDER BY created_at ASC, id ASC
+         LIMIT $6`,
+        [tableId, JSON.stringify(requestedNames), ["found", "not_found", "duplicate_email"], thirtyDaysAgo, oneDayAgo, limit]
+      ),
+      query(
+        `SELECT id, LOWER(fields->>'Email') AS email
+         FROM sitesnap_records
+         WHERE table_id=$1 AND COALESCE(fields->>'Email','')<>''`,
+        [tableId]
+      )
+    ]);
+    return {
+      records: resultRows(candidateRows).map(rowRecord),
+      emailOwners: resultRows(ownerRows).map((row) => ({ id: row.id, email: String(row.email || "").trim().toLowerCase() }))
+    };
+  }
+
+  async function verificationSnapshot(tableId, options = {}) {
+    const requestedNames = (options.fields || []).map((field) =>
+      canonicalFieldName(fieldNamesByTable, tableId, field)
+    );
+    const limit = Math.max(1, Math.min(100, Number(options.limit) || 25));
+    const sourceSystems = (options.sourceSystems || ["overture"])
+      .map((source) => String(source || "").trim().toLowerCase())
+      .filter(Boolean);
+    const [candidateRows, ownerRows] = await Promise.all([
+      query(
+        `SELECT id, created_at,
+          COALESCE((
+            SELECT jsonb_object_agg(entry.key, entry.value)
+            FROM jsonb_each(fields) AS entry
+            WHERE entry.key IN (SELECT jsonb_array_elements_text($2::jsonb))
+          ), '{}'::jsonb) AS fields
+         FROM sitesnap_records
+         WHERE table_id=$1
+           AND LOWER(COALESCE(fields->>'Source System',''))=ANY($3::text[])
+           AND LOWER(COALESCE(fields->>'Lead Decision',''))='pending_verification'
+           AND LOWER(COALESCE(fields->>'Website Quality Decision',''))=ANY($4::text[])
+         ORDER BY created_at ASC, id ASC
+         LIMIT $5`,
+        [tableId, JSON.stringify(requestedNames), sourceSystems, ["eligible", "profile_only_eligible"], limit]
+      ),
+      query(
+        `SELECT id, LOWER(fields->>'Email') AS email
+         FROM sitesnap_records
+         WHERE table_id=$1 AND COALESCE(fields->>'Email','')<>''`,
+        [tableId]
+      )
+    ]);
+    return {
+      records: resultRows(candidateRows).map(rowRecord),
+      emailOwners: resultRows(ownerRows).map((row) => ({ id: row.id, email: String(row.email || "").trim().toLowerCase() }))
+    };
+  }
+
   async function recentProjected(tableId, fields, limit) {
     const requestedNames = fields.map((field) => canonicalFieldName(fieldNamesByTable, tableId, field));
     return resultRows(await query(
@@ -402,11 +614,11 @@ export function createPostgresDataClient({
       `UPDATE sitesnap_records
        SET fields=fields || $3::jsonb, updated_at=NOW(), source_hash=NULL
        WHERE id=$1 AND table_id=$2
-       RETURNING id, fields, created_at`,
+       RETURNING id, created_at`,
       [id, tableId, JSON.stringify(canonical)]
     ));
     if (!rows.length) throw recordNotFound(id);
-    return rowRecord(rows[0]);
+    return rowRecord({ ...rows[0], fields: canonical });
   }
 
   async function updateRecord(id, fields) {
@@ -430,10 +642,14 @@ export function createPostgresDataClient({
        SET fields=records.fields || updates.fields, updated_at=NOW(), source_hash=NULL
        FROM (VALUES ${placeholders.join(",")}) AS updates(id,fields)
        WHERE records.table_id=$1 AND records.id=updates.id
-       RETURNING records.id, records.fields, records.created_at`,
+       RETURNING records.id, records.created_at`,
       values
     ));
-    return rows.map(rowRecord);
+    const fieldsById = new Map(updates.map((update) => [
+      String(update.id || "").trim(),
+      canonicalFields(fieldNamesByTable, tableId, update.fields || {})
+    ]));
+    return rows.map((row) => rowRecord({ ...row, fields: fieldsById.get(row.id) || {} }));
   }
 
   async function ensureSystemTable(tableId, name) {
@@ -600,6 +816,11 @@ export function createPostgresDataClient({
     },
     getRecordFromTable,
     listRecords,
+    listRecordsByIds,
+    nextFirstSketchQueueRecord,
+    coldOutreachSnapshot,
+    enrichmentSnapshot,
+    verificationSnapshot,
     dashboardSnapshot,
     listTables,
     browseRecords,

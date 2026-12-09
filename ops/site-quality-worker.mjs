@@ -123,13 +123,23 @@ console.log(JSON.stringify({ stage: "site_quality_candidates", scope, selected: 
 if (!candidates.leads?.length) process.exit(0);
 const browser = await chromium.launch({ headless: true });
 const totals = { eligible: 0, rejected: 0, aiCalls: 0, aiCostUsd: 0, errors: 0, updated: 0 };
-try {
-  for (const lead of candidates.leads) {
-    const inspected = await inspectLead(browser, lead);
-    const applied = await api({ action: "site_quality_results", dry_run: dryRun, results: [inspected] });
-    for (const key of Object.keys(totals)) totals[key] += Number(applied[key] || 0);
-    console.log(JSON.stringify({ stage: "site_quality_result", recordId: lead.recordId, outcome: applied.results?.[0]?.outcome, reason: applied.results?.[0]?.reason, details: applied.results?.[0]?.details || "", aiCostUsd: applied.results?.[0]?.aiCostUsd || 0 }));
+async function applyInspections(inspections) {
+  if (!inspections.length) return;
+  const applied = await api({ action: "site_quality_results", dry_run: dryRun, results: inspections });
+  for (const key of Object.keys(totals)) totals[key] += Number(applied[key] || 0);
+  const appliedById = new Map((applied.results || []).map((result) => [result.recordId, result]));
+  for (const inspection of inspections) {
+    const result = appliedById.get(inspection.recordId) || {};
+    console.log(JSON.stringify({ stage: "site_quality_result", recordId: inspection.recordId, outcome: result.outcome, reason: result.reason, details: result.details || "", aiCostUsd: result.aiCostUsd || 0 }));
   }
+}
+try {
+  const pending = [];
+  for (const lead of candidates.leads) {
+    pending.push(await inspectLead(browser, lead));
+    if (pending.length >= 5) await applyInspections(pending.splice(0));
+  }
+  await applyInspections(pending);
 } finally {
   await browser.close();
 }

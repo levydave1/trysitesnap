@@ -104,6 +104,32 @@ test("stage 4 follows official site to contact page and stores documented eviden
   assert.equal(evidence.candidates.at(-1).outcome, "selected");
 });
 
+test("stage 4 uses the limited Neon enrichment snapshot", async () => {
+  let snapshotCalls = 0;
+  const record = candidate();
+  const result = await enrichOvertureEmails({
+    config,
+    data: {
+      async enrichmentSnapshot() {
+        snapshotCalls += 1;
+        return { records: [record], emailOwners: [] };
+      },
+      async listRecords() { throw new Error("full-table read must not be used"); },
+      async updateRecordInTable() {}
+    }
+  }, {
+    fetchImpl: async (url) => url === "https://acme.test/"
+      ? htmlResponse("<p>Email hello@acme.test</p>")
+      : htmlResponse("missing", 404),
+    resolveHost,
+    dns,
+    now: new Date("2026-12-09T08:00:00Z")
+  });
+  assert.equal(snapshotCalls, 1);
+  assert.equal(result.selected, 1);
+  assert.equal(result.found, 1);
+});
+
 test("stage 4 skips a duplicate address and can select another public address", async () => {
   const updates = [];
   const records = [

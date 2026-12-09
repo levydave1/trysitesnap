@@ -53,6 +53,26 @@ test("MillionVerifier approves only an ok result and stores the original respons
   assert.equal(context.updates[0].fields["Lead Decision"], "approved");
 });
 
+test("scheduled verification uses the limited Neon verification snapshot", async () => {
+  const updates = [];
+  let snapshotCalls = 0;
+  const result = await verifyPendingEmails({
+    config,
+    data: {
+      async verificationSnapshot() {
+        snapshotCalls += 1;
+        return { records: [lead()], emailOwners: [{ id: "recLead", email: "owner@example.com" }] };
+      },
+      async listRecords() { throw new Error("full-table read must not be used"); },
+      async updateRecordInTable(tableId, id, fields) { updates.push({ tableId, id, fields }); }
+    },
+    millionVerifier: { async verifyEmail() { return { result: "ok", quality: "good" }; } }
+  }, { dns, limit: 25, now: new Date("2026-12-09T08:00:00Z") });
+  assert.equal(snapshotCalls, 1);
+  assert.equal(result.approved, 1);
+  assert.equal(updates.length, 1);
+});
+
 test("a current good verification is reused without another paid call", async () => {
   let calls = 0;
   const context = dependencies([lead({

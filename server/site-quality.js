@@ -134,7 +134,10 @@ export async function applySiteQualityResults(dependencies, results, options = {
   const tableId = dependencies.config.airtable.rawOutscraperTableId;
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const ids = new Set((results || []).map((item) => text(item?.recordId)).filter(Boolean));
-  const records = options.records || await dependencies.data.listRecords(tableId, { fields: ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status"] });
+  const fields = ["Business Name", "Category", "Website", "Social Profiles JSON", "Source System", "Lead Decision", "Lead Score", "Email", "Email Status", "Email Enrichment Status", "Email Validation Status"];
+  const records = options.records || (typeof dependencies.data.listRecordsByIds === "function"
+    ? await dependencies.data.listRecordsByIds(tableId, [...ids], { fields })
+    : await dependencies.data.listRecords(tableId, { fields }));
   const byId = new Map(records.filter((record) => ids.has(record.id)).map((record) => [record.id, record]));
   const summary = { success: true, dryRun: Boolean(options.dryRun), received: ids.size, eligible: 0, rejected: 0, aiCalls: 0, aiCostUsd: 0, errors: 0, updated: 0, results: [] };
   for (const result of (results || []).slice(0, 10)) {

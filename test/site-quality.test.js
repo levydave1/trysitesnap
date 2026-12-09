@@ -56,12 +56,14 @@ test("social-only presence remains eligible while no web presence is rejected", 
 
 test("Claude is called only for technically healthy sites and actual usage cost is stored", async () => {
   const updates = [];
+  const targetedReads = [];
   let calls = 0;
   const records = [lead()];
   const result = await applySiteQualityResults({
     config,
     data: {
-      async listRecords() { return records; },
+      async listRecords() { throw new Error("full-table read must not be used"); },
+      async listRecordsByIds(tableId, ids) { targetedReads.push({ tableId, ids }); return records; },
       async updateRecordInTable(tableId, id, fields) { updates.push({ tableId, id, fields }); }
     },
     siteQuality: { async analyze() { calls += 1; return { model: "claude-haiku-5-5", usage: { input_tokens: 3000, output_tokens: 200 }, result: { classification: "strong", visualScore: 88, confidence: 84, criticalIssue: false, summary: "Already polished" } }; } }
@@ -71,6 +73,7 @@ test("Claude is called only for technically healthy sites and actual usage cost 
     mobile: { horizontalOverflow: false, hasViewportMeta: true }
   } }], { now: new Date("2026-12-01T09:00:00Z") });
   assert.equal(calls, 1);
+  assert.deepEqual(targetedReads[0].ids, ["recQuality"]);
   assert.equal(result.rejected, 1);
   assert.equal(updates[0].fields["Website Quality Decision"], "rejected");
   assert.equal(updates[0].fields["Website Quality AI Cost USD"], 0.0004);

@@ -97,9 +97,7 @@ export async function verifyPendingEmails(dependencies, options = {}) {
     "Email Validation Raw JSON", "Email Catch All", "Email Disposable", "Email Risky",
     "Email Verification Attempts", "Website Quality Decision"
   ];
-  const records = options.records || await dependencies.data.listRecords(tableId, { fields });
   const requestedId = text(options.recordId);
-  const requested = requestedId ? records.filter((record) => record.id === requestedId) : records;
   const sourceSystem = lower(options.sourceSystem) || "overture";
   const sourceSystems = new Set(
     Array.isArray(options.sourceSystems) && options.sourceSystems.length
@@ -110,19 +108,25 @@ export async function verifyPendingEmails(dependencies, options = {}) {
   const eligibleRecordIds = options.eligibleRecordIds instanceof Set
     ? options.eligibleRecordIds
     : new Set(Array.isArray(options.eligibleRecordIds) ? options.eligibleRecordIds.map(text) : []);
+  const limit = requestedId ? 1 : Math.max(1, Math.min(100, Number(options.limit) || settings.batchLimit));
+  const snapshot = !options.records && !requestedId && !hasEligibleRecordFilter
+    && typeof dependencies.data.verificationSnapshot === "function"
+    ? await dependencies.data.verificationSnapshot(tableId, { fields, limit, sourceSystems: [...sourceSystems] })
+    : null;
+  const records = options.records || snapshot?.records || await dependencies.data.listRecords(tableId, { fields });
+  const requested = requestedId ? records.filter((record) => record.id === requestedId) : records;
   if (requestedId && !requested.length) {
     const error = new Error(`Lead ${requestedId} was not found`);
     error.code = "LEAD_NOT_FOUND";
     throw error;
   }
   const emailOwners = new Map();
-  for (const record of records) {
-    const email = lower(record.fields?.Email);
+  for (const owner of snapshot?.emailOwners || records) {
+    const email = lower(owner.email || owner.fields?.Email);
     if (!email) continue;
     if (!emailOwners.has(email)) emailOwners.set(email, []);
-    emailOwners.get(email).push(record.id);
+    emailOwners.get(email).push(owner.id);
   }
-  const limit = requestedId ? 1 : Math.max(1, Math.min(100, Number(options.limit) || settings.batchLimit));
   const selected = requested
     .filter((record) => sourceSystems.has(lower(record.fields?.["Source System"])))
     .filter((record) => hasEligibleRecordFilter

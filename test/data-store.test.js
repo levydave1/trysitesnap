@@ -103,6 +103,73 @@ test("Postgres data store applies a simple record limit inside Neon", async () =
   assert.equal(database.calls[0].values[2], 1);
 });
 
+test("Postgres data store fetches only explicitly requested record IDs", async () => {
+  const calls = [];
+  const store = createPostgresDataClient({
+    defaultTableId: config.airtable.tableId,
+    fieldNamesByTable: airtableFieldNamesByTable,
+    queryImpl: async (text, values) => {
+      calls.push({ text, values });
+      return [{ id: "recTarget", created_at: "2026-12-08T00:00:00Z", fields: { "Business Name": "Target" } }];
+    }
+  });
+  const records = await store.listRecordsByIds(config.airtable.rawOutscraperTableId, ["recTarget", "recTarget"], {
+    fields: ["Business Name"]
+  });
+  assert.deepEqual(records.map((record) => record.id), ["recTarget"]);
+  assert.match(calls[0].text, /id=ANY\(\$2::text\[\]\)/);
+  assert.deepEqual(calls[0].values[1], ["recTarget"]);
+  assert.deepEqual(JSON.parse(calls[0].values[2]), ["Business Name"]);
+});
+
+test("Postgres data store selects only the next eligible first-sketch job", async () => {
+  const calls = [];
+  const store = createPostgresDataClient({
+    defaultTableId: config.airtable.tableId,
+    fieldNamesByTable: airtableFieldNamesByTable,
+    queryImpl: async (text, values) => {
+      calls.push({ text, values });
+      return [];
+    }
+  });
+  assert.equal(await store.nextFirstSketchQueueRecord(config.airtable.tableId, {
+    fields: ["Business ID", "Sketch Delivery Status"],
+    cutoverAt: "2026-12-01T00:00:00Z"
+  }), null);
+  assert.match(calls[0].text, /created_at>\$3::timestamptz/);
+  assert.match(calls[0].text, /LIMIT 1/);
+});
+
+test("Postgres pipeline snapshots filter and limit work inside Neon", async () => {
+  const calls = [];
+  const store = createPostgresDataClient({
+    defaultTableId: config.airtable.tableId,
+    fieldNamesByTable: airtableFieldNamesByTable,
+    queryImpl: async (text, values) => {
+      calls.push({ text, values });
+      return [];
+    }
+  });
+  await store.coldOutreachSnapshot({
+    rawTableId: config.airtable.rawOutscraperTableId,
+    threadTableId: config.airtable.emailThreadsTableId,
+    rawFields: ["Email", "Lead Decision"],
+    threadFields: ["Business ID", "Reply Status"],
+    queuedSince: "2026-12-08T00:00:00Z"
+  });
+  await store.enrichmentSnapshot(config.airtable.rawOutscraperTableId, {
+    fields: ["Email", "Email Enrichment Status"], limit: 15, now: "2026-12-09T00:00:00Z"
+  });
+  await store.verificationSnapshot(config.airtable.rawOutscraperTableId, {
+    fields: ["Email", "Lead Decision"], limit: 25, sourceSystems: ["overture"]
+  });
+  assert.equal(calls.length, 6);
+  assert.match(calls[0].text, /NOT EXISTS/);
+  assert.match(calls[2].text, /LIMIT \$6/);
+  assert.match(calls[4].text, /LIMIT \$5/);
+  assert.match(calls[3].text, /SELECT id, LOWER\(fields->>'Email'\) AS email/);
+});
+
 test("Postgres data store translates Airtable field IDs on writes", async () => {
   const database = fakeDatabase();
   const store = client(database);

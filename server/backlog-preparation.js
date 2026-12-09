@@ -13,6 +13,10 @@ const BACKLOG_RAW_FIELDS = [
   "Email Catch All", "Email Disposable", "Email Risky", "Email Verification Attempts",
   "Email Verification Last Attempt At", "Website Quality Decision", "Cold Outreach Queue"
 ];
+const BACKLOG_THREAD_FIELDS = [
+  "Business ID", "To Email", "Reply Status", "Subject", "Body",
+  "Draft Source", "Draft Model Provider", "Draft Prompt Version", "Queued At", "Instantly Lead ID"
+];
 
 function text(value) {
   return String(value ?? "").trim();
@@ -121,15 +125,22 @@ function draftCandidates(rawRecords, threadRecords, options = {}) {
   }).sort((left, right) => String(left.createdTime || "").localeCompare(String(right.createdTime || "")) || left.id.localeCompare(right.id));
 }
 
-async function loadRecords(dependencies) {
+async function loadRecords(dependencies, options = {}) {
   const rawTableId = dependencies.config.airtable.rawOutscraperTableId;
   const threadTableId = dependencies.config.airtable.emailThreadsTableId;
+  if (options.pipelineSnapshot && typeof dependencies.data.coldOutreachSnapshot === "function") {
+    const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+    return dependencies.data.coldOutreachSnapshot({
+      rawTableId,
+      threadTableId,
+      rawFields: BACKLOG_RAW_FIELDS,
+      threadFields: BACKLOG_THREAD_FIELDS,
+      queuedSince: new Date(now.getTime() - 2 * 86_400_000)
+    });
+  }
   const [rawRecords, threadRecords] = await Promise.all([
     dependencies.data.listRecords(rawTableId, { fields: BACKLOG_RAW_FIELDS }),
-    dependencies.data.listRecords(threadTableId, { fields: [
-      "Business ID", "To Email", "Reply Status", "Subject", "Body",
-      "Draft Source", "Draft Model Provider", "Draft Prompt Version", "Queued At", "Instantly Lead ID"
-    ] })
+    dependencies.data.listRecords(threadTableId, { fields: BACKLOG_THREAD_FIELDS })
   ]);
   return { rawRecords, threadRecords, rawTableId, threadTableId };
 }
@@ -458,7 +469,7 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
   const dailyLimit = Math.max(1, Math.min(100, Number(options.dailyLimit) || dependencies.config.emailExport.dailyLimit));
   const runLimit = Math.max(1, Math.min(20, Number(options.runLimit) || dependencies.config.emailExport.runLimit));
-  const loaded = await loadRecords(dependencies);
+  const loaded = await loadRecords(dependencies, { pipelineSnapshot: true, now });
   const markedBefore = options.refreshBacklogStatuses
     ? await markExistingUnsentBacklog(dependencies, { ...loaded, now })
     : { success: true, skipped: true, reason: "PIPELINE_UPDATES_QUEUE_INCREMENTALLY" };

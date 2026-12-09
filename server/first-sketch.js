@@ -1691,20 +1691,27 @@ export async function repairFirstSketchTest(dependencies, input = {}) {
 export async function runFirstSketchQueue(dependencies, options = {}) {
   const cutover = text(options.cutoverAt);
   if (!cutover || !Number.isFinite(Date.parse(cutover))) throw new Error("SCENARIO_04_CUTOVER_AT is not configured");
-  const records = await dependencies.airtable.listRecords(dependencies.config.airtable.tableId, {
-    fields: [
-      "Business ID", "Business Name", "Customer Email", "Draft Site URL", "Delivery Channel",
-      "Instantly Reply Email ID", "Reply Mailbox", "Source Email Thread ID", "Sketch Delivery Status"
-    ],
-    sort: [{ field: "Created At", direction: "asc" }]
-  });
-  const candidate = records.find((record) => {
-    const fields = record.fields || {};
-    if (Date.parse(record.createdTime) <= Date.parse(cutover)) return false;
-    if (!recordIdPattern.test(text(fields["Business ID"]))) return false;
-    if (["sent", "rejected", "disqualified", "blocked"].includes(text(fields["Sketch Delivery Status"]).toLowerCase())) return false;
-    return true;
-  });
+  const queueFields = [
+    "Business ID", "Business Name", "Customer Email", "Draft Site URL", "Delivery Channel",
+    "Instantly Reply Email ID", "Reply Mailbox", "Source Email Thread ID", "Sketch Delivery Status"
+  ];
+  const terminalStatuses = ["sent", "rejected", "disqualified", "blocked"];
+  const candidate = typeof dependencies.airtable.nextFirstSketchQueueRecord === "function"
+    ? await dependencies.airtable.nextFirstSketchQueueRecord(dependencies.config.airtable.tableId, {
+        fields: queueFields,
+        cutoverAt: cutover,
+        terminalStatuses
+      })
+    : (await dependencies.airtable.listRecords(dependencies.config.airtable.tableId, {
+        fields: queueFields,
+        sort: [{ field: "Created At", direction: "asc" }]
+      })).find((record) => {
+        const fields = record.fields || {};
+        if (Date.parse(record.createdTime) <= Date.parse(cutover)) return false;
+        if (!recordIdPattern.test(text(fields["Business ID"]))) return false;
+        if (terminalStatuses.includes(text(fields["Sketch Delivery Status"]).toLowerCase())) return false;
+        return true;
+      });
   if (!candidate) return { success: true, processed: 0 };
   const fields = candidate.fields || {};
   const channel = text(fields["Delivery Channel"]).toLowerCase();

@@ -6,6 +6,7 @@ import {
   repairFirstSketchTest,
   resolveOfficialWebsiteFromResearch,
   runFirstSketch,
+  runFirstSketchQueue,
   verifyTestOpenToken
 } from "../server/first-sketch.js";
 
@@ -130,6 +131,20 @@ test("04 no-email test mode deploys without contacting any recipient", async () 
   assert.equal(deps.calls.mail.length, 0);
   assert.equal(deps.calls.deployments.length, 1);
   assert.equal(result.draftUrl, "https://preview.vercel.app");
+});
+
+test("04 queue asks Neon only for the next eligible job", async () => {
+  const deps = dependencies();
+  const calls = [];
+  deps.airtable.nextFirstSketchQueueRecord = async (tableId, options) => {
+    calls.push({ tableId, options });
+    return null;
+  };
+  deps.airtable.listRecords = async () => { throw new Error("full-table read must not be used"); };
+  const result = await runFirstSketchQueue(deps, { cutoverAt: "2026-12-01T00:00:00Z" });
+  assert.deepEqual(result, { success: true, processed: 0 });
+  assert.equal(calls[0].tableId, config.airtable.tableId);
+  assert.deepEqual(calls[0].options.terminalStatuses, ["sent", "rejected", "disqualified", "blocked"]);
 });
 
 test("04 local-only test returns HTML without deploying, emailing or writing records", async () => {

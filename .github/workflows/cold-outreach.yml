@@ -32,7 +32,9 @@ jobs:
             echo "daily_limit must be between 1 and 100" >&2
             exit 1
           fi
-          attempts=$(( (DAILY_LIMIT + 9) / 10 ))
+          # Each run can safely verify, draft and queue up to 15 leads. Keep the
+          # number of API/database round trips proportional to the daily target.
+          attempts=$(( (DAILY_LIMIT + 14) / 15 ))
           for attempt in $(seq 1 "$attempts"); do
             export ATTEMPT="$attempt"
             token="$(curl --fail --silent --show-error \
@@ -40,7 +42,7 @@ jobs:
               "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
               | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
             echo "::add-mask::$token"
-            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":10,"run_limit":10,"daily_limit":int(os.environ["DAILY_LIMIT"]),"flow":"v2"}))')"
+            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":15,"run_limit":15,"daily_limit":int(os.environ["DAILY_LIMIT"]),"flow":"v2"}))')"
             response="$(curl --fail-with-body --silent --show-error \
               -H "Authorization: Bearer $token" \
               -H "Content-Type: application/json" \

@@ -5,6 +5,7 @@ import {
   backlogDraftVersion,
   markExistingUnsentBacklog,
   prepareExistingBacklogDrafts,
+  runDailyColdOutreachBatch,
   uploadPreparedBacklogDrafts,
   verifyExistingBacklog
 } from "../server/backlog-preparation.js";
@@ -15,6 +16,29 @@ const dns = {
   async resolve4() { return []; },
   async resolve6() { return []; }
 };
+
+test("daily outreach uses the filtered Neon pipeline snapshot", async () => {
+  let snapshotCalls = 0;
+  const result = await runDailyColdOutreachBatch({
+    config,
+    data: {
+      async coldOutreachSnapshot() {
+        snapshotCalls += 1;
+        return {
+          rawRecords: [], threadRecords: [],
+          rawTableId: config.airtable.rawOutscraperTableId,
+          threadTableId: config.airtable.emailThreadsTableId
+        };
+      },
+      async listRecords() { throw new Error("full-table read must not be used"); }
+    },
+    millionVerifier: { async verifyEmail() { throw new Error("no candidate should be verified"); } },
+    instantly: { async listLeads() { return { items: [] }; } }
+  }, { now: new Date("2026-12-09T08:00:00Z"), dailyLimit: 100 });
+  assert.equal(snapshotCalls, 1);
+  assert.equal(result.uploadedToday, 0);
+  assert.equal(result.verification.selected, 0);
+});
 
 function raw(id, overrides = {}) {
   return {
