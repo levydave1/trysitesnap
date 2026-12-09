@@ -117,7 +117,7 @@
 
 .comparison-info summary::-webkit-details-marker { display: none; }
 .comparison-info[open] summary { background: #0069e3; color: white; border-color: #0069e3; }
-.comparison-info p {
+.comparison-info p, .example-dialog-explanation {
     position: absolute;
     top: calc(100% + 0.4rem);
     right: 0;
@@ -162,7 +162,7 @@
 
 .example-dialog {
     box-sizing: border-box;
-    width: fit-content;
+    width: min(75rem, calc(100% - 1.75rem));
     max-width: min(75rem, calc(100% - 1.75rem));
     max-height: calc(100dvh - 1.75rem);
     margin: auto;
@@ -178,8 +178,29 @@ body:has(.example-dialog[open]) { overflow: hidden; }
 .example-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 0.75rem 0.6rem 1rem; }
 .example-dialog h2 { font-size: 0.95rem; font-weight: 850; }
 .example-dialog-close { font-size: 1.55rem; }
+.example-dialog-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.55rem; padding: 0 0.75rem 0.6rem; }
+.example-dialog-toggle { flex: 0 0 auto; }
+.example-dialog-toggle button { min-height: 2.25rem; padding-inline: 0.7rem; }
+.example-dialog-help { position: relative; z-index: 1; }
+.example-dialog-help summary {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: 0.65rem;
+    color: #0759ba;
+    cursor: pointer;
+    font-size: 0.83rem;
+    font-weight: 800;
+    list-style: none;
+}
+
+.example-dialog-help summary::-webkit-details-marker { display: none; }
+.example-dialog-help summary span { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border: 1px solid #a8c9f4; border-radius: 50%; }
+.example-dialog-help summary:hover, .example-dialog-help[open] summary { background: #eff6ff; }
+.example-dialog-explanation { width: min(19rem, 78vw); }
 .example-dialog-image { display: grid; justify-content: center; background: #f1f5f9; }
-.example-dialog-image img { display: block; width: auto; height: auto; max-width: min(74rem, calc(100vw - 1.9rem)); max-height: calc(100dvh - 5.75rem); object-fit: contain; }
+.example-dialog-image img { display: block; width: min(74rem, calc(100vw - 1.9rem)); height: auto; aspect-ratio: 1440 / 900; max-height: calc(100dvh - 9.5rem); object-fit: contain; }
 :focus-visible { outline: 3px solid #0070f3; outline-offset: 3px; }
 
 @media (max-width: 680px) {
@@ -207,6 +228,10 @@ body:has(.example-dialog[open]) { overflow: hidden; }
         object-fit: cover;
         object-position: top;
     }
+    .example-dialog-image img { aspect-ratio: 390 / 844; }
+    .example-dialog-tools { flex-wrap: nowrap; gap: 0.25rem; }
+    .example-dialog-help summary { padding-inline: 0.25rem; font-size: 0.75rem; }
+    .example-dialog-explanation { width: min(16rem, calc(100vw - 3.5rem)); }
     .steps-grid { grid-template-columns: 1fr; }
     .steps-section h2 { text-align: left; }
     .steps-grid { gap: 1rem; margin-top: 1.5rem; }
@@ -215,6 +240,32 @@ body:has(.example-dialog[open]) { overflow: hidden; }
 
 @media (min-width: 681px) and (max-width: 850px) {
     .comparison-info p { width: 10rem; }
+}
+
+@keyframes comparison-approach {
+    from { transform: translate3d(var(--comparison-offset), 8px, 0); }
+    to { transform: translate3d(0, 0, 0); }
+}
+
+@supports (animation-timeline: view()) and (animation-range: entry 0% entry 100%) {
+    @media (min-width: 681px) and (prefers-reduced-motion: no-preference) {
+        .comparison-card:first-child { --comparison-offset: -16px; }
+        .comparison-card:last-child { --comparison-offset: 16px; }
+        .comparison-card:is(:first-child, :last-child) {
+            animation: comparison-approach linear both;
+            animation-timeline: view(block);
+            animation-range: entry 0% entry 95%;
+        }
+    }
+
+    @media (max-width: 680px) and (prefers-reduced-motion: no-preference) {
+        .comparison-grid {
+            --comparison-offset: 0px;
+            animation: comparison-approach linear both;
+            animation-timeline: view(block);
+            animation-range: entry 0% entry 70%;
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

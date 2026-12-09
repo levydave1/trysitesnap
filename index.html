@@ -227,6 +227,16 @@
                     <button type="submit" class="example-dialog-close" aria-label="Close enlarged example" autofocus>×</button>
                 </form>
             </header>
+            <div class="example-dialog-tools">
+                <div class="comparison-toggle example-dialog-toggle" role="group" aria-label="Compare designs">
+                    <button type="button" data-side="Before" aria-pressed="false">Before</button>
+                    <button type="button" data-side="After" aria-pressed="true">After</button>
+                </div>
+                <details class="example-dialog-help">
+                    <summary><span aria-hidden="true">?</span> Why this redesign?</summary>
+                    <div class="example-dialog-explanation"></div>
+                </details>
+            </div>
             <div class="example-dialog-image"></div>
         </div>
     </dialog>
