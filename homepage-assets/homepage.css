@@ -133,8 +133,8 @@
     text-align: left;
 }
 
-.comparison-credit { display: block; margin-top: 0.45rem; font-size: 0.72rem; font-weight: 500; }
-.comparison-credit a { text-decoration: underline; }
+.gallery-credit { margin: 0.8rem auto 0; padding-inline: 1.5rem; color: #475569; font-size: 0.72rem; }
+.gallery-credit a { text-decoration: underline; text-underline-offset: 0.15em; }
 
 .steps-section { padding: 4.5rem 1.5rem; }
 .steps-section h2 { text-align: center; }
