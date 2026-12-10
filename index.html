@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/homepage-assets/tailwind.css">
     <link rel="stylesheet" href="/homepage-assets/homepage.css">
     <script src="/homepage-assets/homepage.js" defer></script>
+    <script src="/homepage-assets/analytics.js" data-page-path="/" defer></script>
     <style>
         body { font-family: 'Inter', sans-serif; background-color: #ffffff; color: #000; scroll-behavior: smooth; }
         .electric-blue { color: #0070f3; }
@@ -302,6 +303,7 @@
         function acceptCookies() {
             localStorage.setItem('cookiesAccepted', 'true');
             document.getElementById('cookie-banner').style.display = 'none';
+            window.SiteSnapAnalytics?.enable();
         }
     </script>
 </body>

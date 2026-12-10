@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Create Your Sketch | SiteSnap</title>
+    <script src="/homepage-assets/analytics.js" data-page-path="/NewSketch" defer></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
     <style>
@@ -115,6 +116,11 @@
         const form = document.getElementById('site-form');
         const submitBtn = document.getElementById('submit-btn');
         const successMsg = document.getElementById('success-msg');
+        const businessName = document.getElementById('business_name');
+
+        businessName.addEventListener('input', () => {
+            if (businessName.value.trim()) window.SiteSnapAnalytics?.trackOnce('preview_form_start');
+        });
 
         form.onsubmit = async (e) => {
             e.preventDefault();
@@ -122,7 +128,7 @@
             submitBtn.disabled = true;
 
             const data = {
-                business_name: document.getElementById('business_name').value,
+                business_name: businessName.value,
                 address: document.getElementById('business_address').value,
                 email: document.getElementById('email').value,
                 submitted_at: new Date().toISOString()
@@ -134,10 +140,10 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(data)
                 });
-                if (response.ok) {
-                    form.classList.add('hidden');
-                    successMsg.classList.remove('hidden');
-                } else { throw new Error(); }
+                if (!response.ok || (await response.json()).success !== true) throw new Error();
+                form.classList.add('hidden');
+                successMsg.classList.remove('hidden');
+                window.SiteSnapAnalytics?.trackOnce('preview_request_success');
             } catch (error) {
                 alert('Connection Error. Please try again.');
                 submitBtn.innerText = "Generate My Preview Now →";
