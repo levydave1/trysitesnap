@@ -144,7 +144,56 @@ test("04 queue asks Neon only for the next eligible job", async () => {
   const result = await runFirstSketchQueue(deps, { cutoverAt: "2026-12-01T00:00:00Z" });
   assert.deepEqual(result, { success: true, processed: 0 });
   assert.equal(calls[0].tableId, config.airtable.tableId);
-  assert.deepEqual(calls[0].options.terminalStatuses, ["sent", "rejected", "disqualified", "blocked"]);
+  assert.deepEqual(calls[0].options.terminalStatuses, ["sent", "rejected", "disqualified", "blocked", "sending", "check_delivery"]);
+});
+
+test("04 a website request and the scheduled worker cannot send the same sketch twice", async () => {
+  const deps = dependencies();
+  const id = "recABCDEFGHIJKLMN";
+  const lookups = [];
+  let claimed = false;
+  let released = false;
+  deps.airtable.nextFirstSketchQueueRecord = async (_tableId, options) => {
+    lookups.push(options.recordId);
+    return { id, fields: { "Delivery Channel": "direct_email" } };
+  };
+  deps.airtable.claimFirstSketchQueueRecord = async () => {
+    if (claimed) return null;
+    claimed = true;
+    return "lease-token";
+  };
+  deps.airtable.releaseFirstSketchQueueRecord = async (_tableId, recordId, token) => {
+    assert.equal(recordId, id);
+    assert.equal(token, "lease-token");
+    released = true;
+  };
+
+  const options = { cutoverAt: "2026-12-01T00:00:00Z" };
+  const results = await Promise.all([
+    runFirstSketchQueue(deps, { ...options, recordId: id, trigger: "website" }),
+    runFirstSketchQueue(deps, options)
+  ]);
+  assert.deepEqual(lookups, [id, undefined]);
+  assert.deepEqual(results.map(result => result.processed).sort(), [0, 1]);
+  assert.deepEqual(deps.calls.updates.slice(-2).map(update => update.fields["Sketch Delivery Status"]), ["sending", "sent"]);
+  assert.equal(deps.calls.mail.length, 1);
+  assert.equal(deps.calls.deployments.length, 1);
+  assert.equal(released, true);
+});
+
+test("04 a timed-out email is held for delivery verification and the lease is released", async () => {
+  const deps = dependencies();
+  const id = "recABCDEFGHIJKLMN";
+  const statuses = [];
+  deps.airtable.nextFirstSketchQueueRecord = async () => ({ id, fields: {} });
+  deps.airtable.claimFirstSketchQueueRecord = async () => "lease-token";
+  deps.airtable.releaseFirstSketchQueueRecord = async () => { statuses.push("released"); };
+  deps.airtable.updateRecord = async (_id, fields) => {
+    if (fields["Sketch Delivery Status"]) statuses.push(fields["Sketch Delivery Status"]);
+  };
+  deps.mail.send = async () => { throw new Error("Timed out after sending"); };
+  await assert.rejects(runFirstSketchQueue(deps, { cutoverAt: "2026-12-01T00:00:00Z" }), /Timed out/);
+  assert.deepEqual(statuses, ["sending", "check_delivery", "released"]);
 });
 
 test("04 local-only test returns HTML without deploying, emailing or writing records", async () => {

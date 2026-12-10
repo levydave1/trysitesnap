@@ -134,10 +134,35 @@ test("Postgres data store selects only the next eligible first-sketch job", asyn
   });
   assert.equal(await store.nextFirstSketchQueueRecord(config.airtable.tableId, {
     fields: ["Business ID", "Sketch Delivery Status"],
-    cutoverAt: "2026-12-01T00:00:00Z"
+    cutoverAt: "2026-12-01T00:00:00Z",
+    recordId: "recABCDEFGHIJKLMN"
   }), null);
   assert.match(calls[0].text, /created_at>\$3::timestamptz/);
+  assert.match(calls[0].text, /id=\$5/);
+  assert.match(calls[0].text, /_sketch_lease_until.*<=now\(\)/);
+  assert.equal(calls[0].values[4], "recABCDEFGHIJKLMN");
   assert.match(calls[0].text, /LIMIT 1/);
+});
+
+test("Postgres sketch claims use one conditional update and release only the matching lease", async () => {
+  const calls = [];
+  const table = config.airtable.tableId;
+  const id = "recABCDEFGHIJKLMN";
+  const store = createPostgresDataClient({
+    defaultTableId: table,
+    queryImpl: async (text, values) => {
+      calls.push({ text, values });
+      return calls.length === 1 ? [{ id }] : [];
+    }
+  });
+  const token = await store.claimFirstSketchQueueRecord(table, id, { terminalStatuses: ["sent", "sending"], trigger: "website" });
+  assert.match(token, /^[a-f0-9]{32}$/);
+  assert.match(calls[0].text, /UPDATE sitesnap_records[\s\S]+_sketch_lease_until.*<=now\(\)[\s\S]+RETURNING id/);
+  assert.deepEqual(calls[0].values, [table, id, token, ["sent", "sending"], "website"]);
+  assert.equal(await store.claimFirstSketchQueueRecord(table, id, { terminalStatuses: ["sent", "sending"], trigger: "worker" }), null);
+  await store.releaseFirstSketchQueueRecord(table, id, token);
+  assert.match(calls[2].text, /fields->>'_sketch_lease_token'=\$3/);
+  assert.deepEqual(calls[2].values, [table, id, token]);
 });
 
 test("Postgres pipeline snapshots filter and limit work inside Neon", async () => {

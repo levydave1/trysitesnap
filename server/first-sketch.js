@@ -1162,6 +1162,17 @@ function screenshotUrl(accessKey, target, page2 = false) {
   return url.toString();
 }
 
+async function sendClaimedSketch(airtable, id, send) {
+  await airtable.updateRecord(id, { "Sketch Delivery Status": "sending" });
+  try {
+    return await send();
+  } catch (error) {
+    // A provider timeout can occur after acceptance. Do not send again automatically.
+    await airtable.updateRecord(id, { "Sketch Delivery Status": "check_delivery" }).catch(() => {});
+    throw error;
+  }
+}
+
 export async function runFirstSketch(recordId, dependencies, options = {}) {
   const id = text(recordId);
   if (!recordIdPattern.test(id)) throw new Error("Invalid Airtable record ID");
@@ -1169,6 +1180,11 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   if (!mail && !options.skipEmail) throw new Error("Mail relay is not configured");
   const timings = {};
   const currentYear = new Date().getUTCFullYear();
+  function sendEmail(message) {
+    return options.claimedDelivery
+      ? sendClaimedSketch(airtable, id, () => mail.send(message))
+      : mail.send(message);
+  }
 
   const job = await runStage("airtable_job", timings, () => airtable.getRecord(id));
   const jobFields = job.fields || {};
@@ -1185,7 +1201,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
         error.stage = "email_retry";
         throw error;
       }
-      await runStage("email_retry", timings, () => mail.send({
+      await runStage("email_retry", timings, () => sendEmail({
         to: recipient,
         ...sketchEmail({ businessName, url: draftUrl, recordId: id, testMode: emailRedirected })
       }));
@@ -1568,7 +1584,7 @@ export async function runFirstSketch(recordId, dependencies, options = {}) {
   if (!emailSkipped) {
     if (!recipient) throw new Error("No email recipient is available");
     const email = sketchEmail({ businessName: facts.businessName, url: draftUrl, recordId: id, testMode: emailRedirected });
-    await runStage("email", timings, () => mail.send({ to: recipient, ...email }));
+    await runStage("email", timings, () => sendEmail({ to: recipient, ...email }));
     if (!options.testMode) {
       await airtable.updateRecord(id, {
         "Sketch Delivery Status": "sent",
@@ -1710,18 +1726,25 @@ export async function repairFirstSketchTest(dependencies, input = {}) {
 export async function runFirstSketchQueue(dependencies, options = {}) {
   const cutover = text(options.cutoverAt);
   if (!cutover || !Number.isFinite(Date.parse(cutover))) throw new Error("SCENARIO_04_CUTOVER_AT is not configured");
+  const { airtable, config } = dependencies;
+  const tableId = config.airtable.tableId;
+  const { recordId, trigger = "worker" } = options;
+  if (recordId && (!recordIdPattern.test(recordId) || !airtable.claimFirstSketchQueueRecord)) {
+    throw new Error("Targeted sketch processing requires a valid record and the Postgres queue");
+  }
   const queueFields = [
     "Business ID", "Business Name", "Customer Email", "Draft Site URL", "Delivery Channel",
     "Instantly Reply Email ID", "Reply Mailbox", "Source Email Thread ID", "Sketch Delivery Status"
   ];
-  const terminalStatuses = ["sent", "rejected", "disqualified", "blocked"];
-  const candidate = typeof dependencies.airtable.nextFirstSketchQueueRecord === "function"
-    ? await dependencies.airtable.nextFirstSketchQueueRecord(dependencies.config.airtable.tableId, {
+  const terminalStatuses = ["sent", "rejected", "disqualified", "blocked", "sending", "check_delivery"];
+  const candidate = typeof airtable.nextFirstSketchQueueRecord === "function"
+    ? await airtable.nextFirstSketchQueueRecord(tableId, {
         fields: queueFields,
         cutoverAt: cutover,
-        terminalStatuses
+        terminalStatuses,
+        recordId
       })
-    : (await dependencies.airtable.listRecords(dependencies.config.airtable.tableId, {
+    : (await airtable.listRecords(tableId, {
         fields: queueFields,
         sort: [{ field: "Created At", direction: "asc" }]
       })).find((record) => {
@@ -1732,11 +1755,28 @@ export async function runFirstSketchQueue(dependencies, options = {}) {
         return true;
       });
   if (!candidate) return { success: true, processed: 0 };
+  let claim;
+  if (airtable.claimFirstSketchQueueRecord) {
+    claim = await airtable.claimFirstSketchQueueRecord(tableId, candidate.id, { terminalStatuses, trigger });
+    if (!claim) return { success: true, processed: 0 };
+  }
+  try {
+    return await processFirstSketchQueueRecord(candidate, dependencies, Boolean(claim));
+  } finally {
+    if (claim) await airtable.releaseFirstSketchQueueRecord(tableId, candidate.id, claim).catch(() => {
+      console.error(JSON.stringify({ event: "first_sketch_lease_release_failed", recordId: candidate.id }));
+    });
+  }
+}
+
+async function processFirstSketchQueueRecord(candidate, dependencies, claimedDelivery) {
   const fields = candidate.fields || {};
   const channel = text(fields["Delivery Channel"]).toLowerCase();
   if (channel !== "instantly_reply") {
     const result = await runFirstSketch(candidate.id, dependencies, {
-      retryEmail: Boolean(text(fields["Draft Site URL"]))
+      // runFirstSketch only uses retryEmail when the latest record already has a draft.
+      retryEmail: claimedDelivery || Boolean(text(fields["Draft Site URL"])),
+      claimedDelivery
     });
     return { processed: 1, deliveryChannel: "direct_email", ...result };
   }
@@ -1760,12 +1800,15 @@ export async function runFirstSketchQueue(dependencies, options = {}) {
     recordId: candidate.id,
     testMode: false
   });
-  const reply = await dependencies.instantly.replyToEmail({
+  const sendReply = () => dependencies.instantly.replyToEmail({
     reply_to_uuid: messageId,
     eaccount: mailbox,
     subject: email.subject,
     body: { html: email.html, text: email.text }
   });
+  const reply = claimedDelivery
+    ? await sendClaimedSketch(dependencies.airtable, candidate.id, sendReply)
+    : await sendReply();
   const deliveredAt = new Date().toISOString();
   await dependencies.airtable.updateRecord(candidate.id, {
     "Sketch Delivery Status": "sent",

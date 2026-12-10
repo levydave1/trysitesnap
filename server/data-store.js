@@ -242,11 +242,40 @@ export function createPostgresDataClient({
          AND created_at>$3::timestamptz
          AND COALESCE(fields->>'Business ID','') ~* '^rec[a-z0-9]{10,40}$'
          AND LOWER(COALESCE(fields->>'Sketch Delivery Status',''))<>ALL($4::text[])
+         AND ($5::text IS NULL OR id=$5)
+         AND (fields->>'_sketch_lease_until' IS NULL OR (fields->>'_sketch_lease_until')::timestamptz<=now())
        ORDER BY created_at ASC, id ASC
        LIMIT 1`,
-      [tableId, JSON.stringify(requestedNames), cutoverAt, terminalStatuses]
+      [tableId, JSON.stringify(requestedNames), cutoverAt, terminalStatuses, options.recordId || null]
     ));
     return rows.length ? projectRecord(rowRecord(rows[0]), options, fieldNamesByTable, tableId) : null;
+  }
+
+  async function claimFirstSketchQueueRecord(tableId, id, { terminalStatuses, trigger }) {
+    const token = randomBytes(16).toString("hex");
+    const rows = resultRows(await query(
+      `UPDATE sitesnap_records
+       SET fields=fields || jsonb_build_object(
+         '_sketch_lease_token', $3::text,
+         '_sketch_lease_until', now() + interval '6 minutes',
+         'Sketch Queue Started At', now(),
+         'Sketch Queue Trigger', $5::text)
+       WHERE table_id=$1 AND id=$2
+         AND LOWER(COALESCE(fields->>'Sketch Delivery Status',''))<>ALL($4::text[])
+         AND (fields->>'_sketch_lease_until' IS NULL OR (fields->>'_sketch_lease_until')::timestamptz<=now())
+       RETURNING id`,
+      [tableId, id, token, terminalStatuses, trigger]
+    ));
+    return rows.length ? token : null;
+  }
+
+  async function releaseFirstSketchQueueRecord(tableId, id, token) {
+    await query(
+      `UPDATE sitesnap_records
+       SET fields=fields - '_sketch_lease_token' - '_sketch_lease_until'
+       WHERE table_id=$1 AND id=$2 AND fields->>'_sketch_lease_token'=$3`,
+      [tableId, id, token]
+    );
   }
 
   async function coldOutreachSnapshot({ rawTableId, threadTableId, rawFields = [], threadFields = [], queuedSince }) {
@@ -818,6 +847,8 @@ export function createPostgresDataClient({
     listRecords,
     listRecordsByIds,
     nextFirstSketchQueueRecord,
+    claimFirstSketchQueueRecord,
+    releaseFirstSketchQueueRecord,
     coldOutreachSnapshot,
     enrichmentSnapshot,
     verificationSnapshot,
