@@ -514,8 +514,10 @@ test("04 preserves the Make service/mobile rules and gives both generation stage
   assert.match(prompts.html.system, /data-sitesnap-services-cards/);
   assert.match(prompts.html.system, /data-sitesnap-service-card/);
   assert.match(prompts.html.system, /never (?:render )?5/i);
+  assert.match(prompts.html.system, /only one suitable photo is available, use a full-width featured card/i);
   assert.match(prompts.audit.system, /SERVICES DESKTOP AND MOBILE QA IS MANDATORY/);
-  assert.match(prompts.audit.system, /two cards per row on every viewport/i);
+  assert.match(prompts.audit.system, /full-width two-column grid, with any unpaired last card filling its row/i);
+  assert.match(prompts.audit.system, /only one suitable photo, use one full-width featured card/i);
   assert.match(prompts.audit.system, /Remove any separate Location\/Map section/i);
   assert.match(prompts.audit.system, /only map is inside #contact/i);
   assert.match(prompts.audit.system, /accessible left\/right mobile controls/i);
