@@ -49,13 +49,12 @@
         tag('consent', 'update', { analytics_storage: 'granted' });
         tag('js', new Date());
         tag('config', measurementId, {
-            send_page_view: false,
             page_location: analyticsPageLocation(),
             page_referrer: analyticsReferrer(),
             allow_google_signals: false,
-            allow_ad_personalization_signals: false
+            allow_ad_personalization_signals: false,
+            ...(new URLSearchParams(location.search).has('gtm_debug') ? { debug_mode: true } : {})
         });
-        tag('event', 'page_view');
 
         const script = document.createElement('script');
         script.async = true;
