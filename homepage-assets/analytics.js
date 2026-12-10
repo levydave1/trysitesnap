@@ -3,7 +3,7 @@
     const pagePath = document.currentScript.dataset.pagePath;
     const funnelEvents = new Set(['preview_form_start', 'preview_request_success']);
     const sentEvents = new Set();
-    let enabled = false;
+    let eventContext;
 
     function analyticsPageLocation() {
         const clean = new URL(pagePath, location.origin);
@@ -30,13 +30,17 @@
     }
 
     function enable() {
-        if (enabled || !/^G-[A-Z0-9]+$/.test(measurementId)) return;
+        if (eventContext || !/^G-[A-Z0-9]+$/.test(measurementId)) return;
         try {
             if (localStorage.getItem('cookiesAccepted') !== 'true') return;
         } catch {
             return;
         }
-        enabled = true;
+        eventContext = {
+            page_location: analyticsPageLocation(),
+            page_referrer: analyticsReferrer(),
+            ...(new URLSearchParams(location.search).has('gtm_debug') ? { debug_mode: true } : {})
+        };
         window.dataLayer = window.dataLayer || [];
         window.gtag = tag;
 
@@ -48,12 +52,11 @@
         });
         tag('consent', 'update', { analytics_storage: 'granted' });
         tag('js', new Date());
+        tag('set', eventContext);
         tag('config', measurementId, {
-            page_location: analyticsPageLocation(),
-            page_referrer: analyticsReferrer(),
+            ...eventContext,
             allow_google_signals: false,
-            allow_ad_personalization_signals: false,
-            ...(new URLSearchParams(location.search).has('gtm_debug') ? { debug_mode: true } : {})
+            allow_ad_personalization_signals: false
         });
 
         const script = document.createElement('script');
@@ -63,9 +66,9 @@
     }
 
     function trackOnce(eventName) {
-        if (!enabled || pagePath !== '/NewSketch' || !funnelEvents.has(eventName) || sentEvents.has(eventName)) return;
+        if (!eventContext || pagePath !== '/NewSketch' || !funnelEvents.has(eventName) || sentEvents.has(eventName)) return;
         sentEvents.add(eventName);
-        tag('event', eventName);
+        tag('event', eventName, eventContext);
     }
 
     window.SiteSnapAnalytics = { enable, trackOnce };
