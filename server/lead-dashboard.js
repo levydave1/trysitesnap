@@ -621,6 +621,10 @@ export async function leadDashboardHandler(request, response) {
   }
 
   try {
+    if(request.method==="POST"&&["copy_apply","copy_verify"].includes(action)){
+      const {applyCopies,verifyCopies}=await import("./copy-refresh.js");
+      return response.status(200).json(action==="copy_apply"?await applyCopies(request.body):await verifyCopies());
+    }
     if (request.method === "POST" && ["copy_audit","copy_snapshot","copy_progress"].includes(action)) {
       const {auditCopy,progress}=await import("./copy-refresh.js");
       return response.status(200).json(action==="copy_progress"?await progress():await auditCopy(data,action==="copy_snapshot"));

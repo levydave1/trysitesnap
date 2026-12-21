@@ -77,3 +77,58 @@ export function validCopy(d){
 export async function progress(){
  return db().query("SELECT (lead_id IS NOT NULL) AS queued,coalesce(result->>'type','pending') AS kind,count(*)::int AS total,count(applied_at)::int AS applied FROM sitesnap_copy_v4 GROUP BY 1,2 ORDER BY 1,2")
 }
+const table=config.airtable.emailThreadsTableId
+const originalMatches=(f,b)=>f['Reply Status']===b.original.status&&!f['Sent At']&&key(f['To Email'])===key(b.original.recipient)&&f.Subject===b.original.subject&&f.Body===b.original.body&&(f['Gmail Thread ID']||f['Instantly Lead ID']||null)===b.lead_id
+export async function patchPending(b,api=instant){
+ const path='leads/'+encodeURIComponent(b.lead_id)
+ const l=await api(path)
+ if(!untouched(l)||l.id!==b.lead_id||key(l.email)!==key(b.original.recipient)||vars(l).businessId!==b.raw_id)return 'status-changed'
+ const old=b.original.variables
+ const same=x=>vars(x).subject===b.result.subject&&vars(x).emailBody===b.result.body
+ if(!same(l)){
+   if(vars(l).subject!==old.subject||vars(l).emailBody!==old.emailBody)return 'edited'
+   await api(path,{custom_variables:{subject:b.result.subject,emailBody:b.result.body}},'PATCH')
+ }
+ const check=await api(path)
+ if(!same(check)||check.id!==b.lead_id||!Object.keys(vars(l)).every(k=>['subject','emailBody'].includes(k)||JSON.stringify(vars(l)[k])===JSON.stringify(vars(check)[k])))throw Object.assign(Error('Lead not verified'),{code:'COPY_VERIFY_FAILED'})
+ return 'verified'
+}
+export async function applyCopies(body){
+ if(body.confirm!=='REPLACE_UNSENT_FIRST_ONLY')throw Error('Confirmation required')
+ const sql=db(),queued=body.queued===true,limit=Math.max(1,Math.min(queued?20:100,Number(body.limit)||1))
+ if(queued&&!templateOK(await instant('campaigns/'+campaign)))throw Error('Campaign changed')
+ const rows=await sql.query("SELECT b.*,t.fields FROM sitesnap_copy_v4 b JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1 WHERE (b.lead_id IS NOT NULL)=$2 AND b.result IS NOT NULL AND b.applied_at IS NULL AND b.original->>'hold' IS NULL ORDER BY b.lead_id,b.id LIMIT $3",[table,queued,limit])
+ const counts={}
+ for(const row of rows){
+   const d=row.result
+   let state=!validCopy(d)?'invalid':!originalMatches(row.fields,row)?'changed':queued?await patchPending(row):'verified'
+   if(state==='verified'){
+     const fields={Subject:d.subject,Body:d.body,'Sent Mail':d.body+d.subject,'Draft Prompt Version':'v4-site-rules','Draft Model Provider':'site-rules','SiteSnap Evidence':{type:d.type,importance:d.importance,score:d.score,url:d.url,proof:d.proof,metrics:d.metrics,note:d.note}}
+     const changed=await sql.query("WITH changed AS (UPDATE sitesnap_records t SET fields=t.fields||$3::jsonb,updated_at=now(),source_hash=NULL WHERE t.table_id=$1 AND t.id=$2 AND t.fields=$4::jsonb AND ($5::boolean OR NOT EXISTS(SELECT 1 FROM sitesnap_records t2 WHERE t2.table_id=$1 AND t2.id<>t.id AND lower(t2.fields->>'To Email')=lower(t.fields->>'To Email') AND lower(t2.fields->>'Reply Status') IS DISTINCT FROM 'draft')) RETURNING t.id) UPDATE sitesnap_copy_v4 SET applied_at=now() WHERE id IN (SELECT id FROM changed) RETURNING id",[table,row.id,JSON.stringify(fields),JSON.stringify(row.fields),queued])
+     if(!changed.length)throw Object.assign(Error('Recheck local state'),{code:'COPY_STATE_CHANGED'})
+     state='applied'
+   }else{
+     await sql.query("UPDATE sitesnap_copy_v4 SET original=original||jsonb_build_object('hold',$2::text) WHERE id=$1",[row.id,state])
+   }
+   counts[state]=(counts[state]||0)+1
+   if(queued&&rows.length>1)await new Promise(resolve=>setTimeout(resolve,320))
+ }
+ return {selected:rows.length,counts}
+}
+export async function verifyCopies(){
+ const sql=db()
+ const rows=await sql.query("SELECT b.lead_id,b.result,b.applied_at,b.original->>'hold' AS hold,t.fields->>'Body'=b.result->>'body' AND t.fields->>'Subject'=b.result->>'subject' AS matches FROM sitesnap_copy_v4 b LEFT JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1",[table])
+ const byId=new Map(rows.filter(x=>x.lead_id).map(x=>[x.lead_id,x]))
+ let pending=0,verified=0,unknown=0,cursor
+ do{
+   const page=await instant('leads/list',{...pendingQuery,starting_after:cursor})
+   for(const l of page.items){
+     pending++
+     const b=byId.get(l.id)
+     if(!b){unknown++;continue}
+     if(b.applied_at&&b.matches&&b.result?.body===vars(l).emailBody&&b.result?.subject===vars(l).subject)verified++
+   }
+   cursor=page.next_starting_after
+ }while(cursor)
+ return {total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
+}
