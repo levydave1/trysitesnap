@@ -1,0 +1,13 @@
+{
+  "name": "sitesnap-lead-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node run.js"
+  },
+  "dependencies": {
+    "playwright": "1.56.1",
+    "csv-parse": "6.1.0"
+  }
+}
