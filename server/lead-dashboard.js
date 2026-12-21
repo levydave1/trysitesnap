@@ -621,13 +621,9 @@ export async function leadDashboardHandler(request, response) {
   }
 
   try {
-    if(request.method==="POST"&&action==="copy_footer"){
-      const {migrateFooter}=await import("./footer-migration.js")
-      return response.status(200).json(await migrateFooter(request.body))
-    }
-    if(request.method==="POST"&&["copy_apply","copy_verify","copy_audit","copy_snapshot"].includes(action)){
-      const {applyCopies,verifyCopies,auditCopy}=await import("./copy-refresh.js");
-      return response.status(200).json(action==="copy_apply"?await applyCopies(request.body):action==="copy_verify"?await verifyCopies():await auditCopy(data,action==="copy_snapshot"));
+    if(request.method==="POST"&&action==="copy_verify"){
+      const {verifyCopies}=await import("./copy-refresh.js");
+      return response.status(200).json(await verifyCopies());
     }
     if (request.method === "GET" && action === "overview") {
       return response.status(200).json({ success: true, ...(await buildDashboardOverview(data, dependencies.config)) });

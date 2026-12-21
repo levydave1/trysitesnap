@@ -37,7 +37,7 @@ async function prepare(browser,job){
  if(!validCopy(d))d=neutralCopy(job)
  d=addPS(d,candidates)
  const {subject,body,type,score,importance,url,note,ranked,ps}=d
- return {id:job.id,candidates,result:{ps,subject,body,type,score,importance,url,note,proof:ranked?.[0]?.proof,metrics:ranked?.[0]?.metrics}}
+ return {id:job.id,result:{ps,subject,body,type,score,importance,url,note,proof:ranked?.[0]?.proof,metrics:ranked?.[0]?.metrics}}
 }
 async function daily(){
  const limit=Number(process.env.DAILY_LIMIT)
@@ -58,17 +58,5 @@ async function daily(){
    }
  }finally{await browser.close()}
 }
-if(process.argv[2]==='daily')await daily()
-else{
- const {jobs}=await call({action:'copy_candidates',shard:Number(process.argv[2])})
- console.log('Selected',jobs.length)
- if(jobs.length){
-  const browser=await launch()
-  try{
-   await workers(jobs,async job=>{
-    const {id,candidates}=await prepare(browser,job)
-    await call({action:'copy_results',results:[{id,candidates}]})
-   },3)
-  }finally{await browser.close()}
- }
-}
+if(process.argv[2]!=='daily')throw Error('Expected daily mode')
+await daily()
