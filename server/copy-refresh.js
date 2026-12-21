@@ -91,6 +91,7 @@ export async function patchPending(b,api=instant){
  if(!untouched(l)||l.id!==b.lead_id||key(l.email)!==key(b.original.recipient)||vars(l).businessId!==b.raw_id)return 'status-changed'
  const old=b.original.variables
  const same=x=>vars(x).subject===b.result.subject&&vars(x).emailBody===b.result.body
+ if(same(l))return 'verified'
  if(!same(l)){
    if(vars(l).subject!==old.subject||vars(l).emailBody!==old.emailBody)return 'edited'
    await api(path,{custom_variables:{subject:b.result.subject,emailBody:b.result.body}},'PATCH')
@@ -113,6 +114,10 @@ export async function applyCopies(body){
  async function applyOne(row){
    const d=row.result
    let state=!validCopy(d)?'invalid':!originalMatches(row.fields,row)?'changed':queued?await patchPending(row):'verified'
+   if(state==='verified'&&!d.ps&&d.subject===row.original.subject&&d.body===row.original.body){
+     await sql.query("UPDATE sitesnap_copy_ps1 SET applied_at=now() WHERE id=$1",[row.id])
+     state='unchanged'
+   }
    if(state==='verified'){
      const fields={Subject:d.subject,Body:d.body,'Sent Mail':d.body+d.subject,'Draft Prompt Version':version,'Draft Model Provider':'site-rules','SiteSnap Evidence':{type:d.type,importance:d.importance,score:d.score,url:d.url,proof:d.proof,metrics:d.metrics,note:d.note,ps:d.ps}}
      const changed=await sql.query("WITH changed AS (UPDATE sitesnap_records t SET fields=t.fields||$3::jsonb,updated_at=now(),source_hash=NULL WHERE t.table_id=$1 AND t.id=$2 AND t.fields=$4::jsonb AND ($5::boolean OR NOT EXISTS(SELECT 1 FROM sitesnap_records t2 WHERE t2.table_id=$1 AND t2.id<>t.id AND lower(t2.fields->>'To Email')=lower(t.fields->>'To Email') AND lower(t2.fields->>'Reply Status') IS DISTINCT FROM 'draft')) RETURNING t.id) UPDATE sitesnap_copy_ps1 SET applied_at=now() WHERE id IN (SELECT id FROM changed) RETURNING id",[table,row.id,JSON.stringify(fields),JSON.stringify(row.fields),queued])
@@ -148,11 +153,6 @@ export async function verifyCopies(){
  }while(cursor)
  const history=await sql.query("SELECT coalesce(r.fields->>'Reply Status','none') AS status,count(DISTINCT d.id)::int AS total FROM sitesnap_records d LEFT JOIN sitesnap_records r ON d.table_id=r.table_id AND lower(d.fields->>'To Email')=lower(r.fields->>'To Email') AND d.id<>r.id AND r.fields->>'Reply Status'<>'draft' WHERE d.table_id=$1 AND d.fields->>'Reply Status'='draft' AND NOT EXISTS (SELECT 1 FROM sitesnap_copy_ps1 b WHERE b.id=d.id) GROUP BY 1",[table])
  const notes=await sql.query("SELECT lead_id IS NOT NULL AS queued,count(*)::int AS total,count(result)::int AS processed,count(result->'ps')::int AS added,count(applied_at)::int AS applied FROM sitesnap_copy_ps1 GROUP BY 1")
- const coverage=await sql.query(`SELECT (b.lead_id IS NOT NULL) AS queued,case
-   when b.result->>'type' <> 'neutral' then b.result->>'type'
-   when coalesce(nullif(b.original->>'website',''),raw.fields->>'Website','')='' then 'no-url'
-   else coalesce(b.result->>'note','other') end AS reason,
-   count(*)::int AS n,count(distinct b.result->>'body')::int AS distinct_bodies
-   FROM sitesnap_copy_ps1 b LEFT JOIN sitesnap_records raw ON raw.table_id=$1 AND raw.id=b.raw_id GROUP BY 1,2 ORDER BY 1,2`,[config.airtable.rawOutscraperTableId])
- return {notes,history,total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
+ const lines=await sql.query("SELECT result->'ps'->>'line' AS line,count(*)::int AS n FROM sitesnap_copy_ps1 WHERE result->'ps' IS NOT NULL GROUP BY 1 ORDER BY 2 DESC")
+ return {notes,lines,history,total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
 }
