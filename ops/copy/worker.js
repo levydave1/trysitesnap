@@ -54,20 +54,5 @@ async function daily(){
    }
  }finally{await browser.close()}
 }
-if(process.argv[2]==='daily')await daily()
-else{
-const shard=Number(process.argv[2])
-const {jobs}=await call({action:'copy_candidates',shard})
-console.log('Selected',jobs.length)
-if(jobs.length){
- const browser=await launch()
- try{
-  let done=0
-  await workers(jobs,async job=>{
-   const row=await prepare(browser,job)
-   await call({action:'copy_results',results:[row]})
-   if(++done%10===0)console.log('Processed',done)
-  },3)
- }finally{await browser.close()}
-}
-}
+if(process.argv[2]!=='daily')throw Error('Expected daily mode')
+await daily()

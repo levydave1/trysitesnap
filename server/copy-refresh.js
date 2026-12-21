@@ -140,5 +140,11 @@ export async function verifyCopies(){
    cursor=page.next_starting_after
  }while(cursor)
  const history=await sql.query("SELECT coalesce(r.fields->>'Reply Status','none') AS status,count(DISTINCT d.id)::int AS total FROM sitesnap_records d LEFT JOIN sitesnap_records r ON d.table_id=r.table_id AND lower(d.fields->>'To Email')=lower(r.fields->>'To Email') AND d.id<>r.id AND r.fields->>'Reply Status'<>'draft' WHERE d.table_id=$1 AND d.fields->>'Reply Status'='draft' AND NOT EXISTS (SELECT 1 FROM sitesnap_copy_v4 b WHERE b.id=d.id) GROUP BY 1",[table])
- return {history,total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
+ const coverage=await sql.query(`SELECT (b.lead_id IS NOT NULL) AS queued,case
+   when b.result->>'type' <> 'neutral' then b.result->>'type'
+   when coalesce(nullif(b.original->>'website',''),raw.fields->>'Website','')='' then 'no-url'
+   else coalesce(b.result->>'note','other') end AS reason,
+   count(*)::int AS n,count(distinct b.result->>'body')::int AS distinct_bodies
+   FROM sitesnap_copy_v4 b LEFT JOIN sitesnap_records raw ON raw.table_id=$1 AND raw.id=b.raw_id GROUP BY 1,2 ORDER BY 1,2`,[config.airtable.rawOutscraperTableId])
+ return {coverage,history,total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
 }

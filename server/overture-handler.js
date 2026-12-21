@@ -105,11 +105,6 @@ export async function overtureHandler(request, response) {
     response.setHeader("Allow", "GET, POST");
     return response.status(405).json({ success: false, code: "METHOD_NOT_ALLOWED" });
   }
-  if (request.method==="POST" && ["copy_candidates","copy_results"].includes(request.body?.action)) {
-    if(!await verifyGitHubOidcToken(text(request.headers?.authorization).replace(/^Bearer /,''),{workflowFiles:["copy-scan.yml"],allowedEvents:["workflow_dispatch"]}))return response.status(401).json({success:false});
-    const {scanJobs}=await import("./copy-refresh.js");
-    return response.status(200).json(await scanJobs(request.body));
-  }
   if (!await authorizedOvertureRequest(request)) return response.status(401).json({ success: false, code: "UNAUTHORIZED" });
 
   try {
