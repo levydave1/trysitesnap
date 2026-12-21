@@ -1,3 +1,5 @@
+import {addPS,positiveEvidence} from '../../server/postscript.js'
+import {identity} from './input.js'
 import {launch,inspectLead,domain,workers} from './scan.js'
 import {draftFor} from './ranking.js'
 async function call(body){
@@ -23,17 +25,19 @@ async function prepare(browser,job){
   const host=domain(url)
   if(!/(^|\.)(facebook|instagram|linkedin|youtube|yelp|google|linktr|tiktok|sitesnap|trysitesnap|instantly)\./i.test(host)&&url.pathname==='/')website='https://'+url.hostname+'/'
  }catch{}
- let d
+ let d,candidates=[]
  if(website){
    try{
     const {first,second,checks}=await inspectLead(browser,website)
     d=draftFor({website,company},first,second,checks)
     if(d.note==='identity')d=null
+    else candidates=positiveEvidence(company,first,second,identity)
    }catch{}
  }
  if(!validCopy(d))d=neutralCopy(job)
- const {subject,body,type,score,importance,url,note,ranked}=d
- return {id:job.id,result:{subject,body,type,score,importance,url,note,proof:ranked?.[0]?.proof,metrics:ranked?.[0]?.metrics}}
+ d=addPS(d,candidates)
+ const {subject,body,type,score,importance,url,note,ranked,ps}=d
+ return {id:job.id,candidates,result:{ps,subject,body,type,score,importance,url,note,proof:ranked?.[0]?.proof,metrics:ranked?.[0]?.metrics}}
 }
 async function daily(){
  const limit=Number(process.env.DAILY_LIMIT)
@@ -54,5 +58,17 @@ async function daily(){
    }
  }finally{await browser.close()}
 }
-if(process.argv[2]!=='daily')throw Error('Expected daily mode')
-await daily()
+if(process.argv[2]==='daily')await daily()
+else{
+ const {jobs}=await call({action:'copy_candidates',shard:Number(process.argv[2])})
+ console.log('Selected',jobs.length)
+ if(jobs.length){
+  const browser=await launch()
+  try{
+   await workers(jobs,async job=>{
+    const {id,candidates}=await prepare(browser,job)
+    await call({action:'copy_results',results:[{id,candidates}]})
+   },3)
+  }finally{await browser.close()}
+ }
+}

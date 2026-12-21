@@ -1,3 +1,4 @@
+import {choosePS} from './postscript.js'
 export const clean=s=>String(s||'').replace(/[\r\n<>{}?@;]/g,' ').replace(/\s+/g,' ').trim().slice(0,85)
 export const version='v4-site-rules'
 export function neutralCopy(job){
@@ -10,7 +11,12 @@ export function neutralCopy(job){
    return {subject,body,type:'neutral',score:5,importance:0,note:'no-verified-homepage'}
 }
 export function validCopy(d){
- return typeof d?.subject==='string'&&d.subject.length<=90&&!!d.subject&&typeof d.body==='string'&&d.body.length<=900&&d.body.startsWith('Hi, I’m David from SiteSnap.')&&d.body.endsWith('?')&&d.body.includes('create a free homepage preview')&&d.body.split('?').length===2&&!/[\r\n]/.test(d.subject)&&!/[<>{}\u0000]|\b(mockup|spam)\b/i.test(d.subject+d.body)
+ const base=d?.body?.split('\n\nP.S. ')[0]
+ if(d?.body!==base){
+   const ps=choosePS([d.ps],base)
+   if(!ps||d.body!==base+'\n\n'+ps.line||ps.line!==d.ps.line)return false
+ }
+ return typeof d?.subject==='string'&&d.subject.length<=90&&!!d.subject&&typeof d.body==='string'&&d.body.length<=900&&d.body.startsWith('Hi, I’m David from SiteSnap.')&&base.endsWith('?')&&d.body.includes('create a free homepage preview')&&d.body.split('?').length===2&&!/[\r\n]/.test(d.subject)&&!/[<>{}\u0000]|\b(mockup|spam)\b/i.test(d.subject+d.body)
 }
 export function jobFor(record){
  const f=record.fields||{}
