@@ -621,6 +621,10 @@ export async function leadDashboardHandler(request, response) {
   }
 
   try {
+    if (request.method === "POST" && action === "copy_audit") {
+      const {auditCopy}=await import("./copy-refresh.js");
+      return response.status(200).json(await auditCopy(data));
+    }
     if (request.method === "GET" && action === "overview") {
       return response.status(200).json({ success: true, ...(await buildDashboardOverview(data, dependencies.config)) });
     }
