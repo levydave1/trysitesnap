@@ -92,7 +92,7 @@ export async function patchPending(b,api=instant){
  const old=b.original.variables
  const same=x=>vars(x).subject===b.result.subject&&vars(x).emailBody===b.result.body
  if(same(l))return 'verified'
- if(!same(l)){
+ {
    if(vars(l).subject!==old.subject||vars(l).emailBody!==old.emailBody)return 'edited'
    await api(path,{custom_variables:{subject:b.result.subject,emailBody:b.result.body}},'PATCH')
  }
@@ -110,13 +110,15 @@ export async function applyCopies(body){
  const sql=db(),queued=body.queued===true,limit=Math.max(1,Math.min(queued?20:100,Number(body.limit)||1))
  if(queued&&!templateOK(await instant('campaigns/'+campaign)))throw Error('Campaign changed')
  const rows=await sql.query("SELECT b.*,t.fields FROM sitesnap_copy_ps1 b JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1 WHERE (b.lead_id IS NOT NULL)=$2 AND b.result IS NOT NULL AND b.applied_at IS NULL AND b.original->>'hold' IS NULL ORDER BY b.lead_id,b.id LIMIT $3",[table,queued,limit])
+ await sql.query("UPDATE sitesnap_copy_ps1 SET original=original-'hold' WHERE applied_at IS NOT NULL AND original->>'hold'='unchanged'")
  const counts={}
  async function applyOne(row){
    const d=row.result
    let state=!validCopy(d)?'invalid':!originalMatches(row.fields,row)?'changed':queued?await patchPending(row):'verified'
    if(state==='verified'&&!d.ps&&d.subject===row.original.subject&&d.body===row.original.body){
      await sql.query("UPDATE sitesnap_copy_ps1 SET applied_at=now() WHERE id=$1",[row.id])
-     state='unchanged'
+     counts.unchanged=(counts.unchanged||0)+1
+     return
    }
    if(state==='verified'){
      const fields={Subject:d.subject,Body:d.body,'Sent Mail':d.body+d.subject,'Draft Prompt Version':version,'Draft Model Provider':'site-rules','SiteSnap Evidence':{type:d.type,importance:d.importance,score:d.score,url:d.url,proof:d.proof,metrics:d.metrics,note:d.note,ps:d.ps}}
@@ -132,13 +134,13 @@ export async function applyCopies(body){
    const group=await Promise.allSettled(rows.slice(i,i+3).map(applyOne))
    const error=group.find(x=>x.status==='rejected')
    if(error)throw error.reason
-   if(queued&&i+3<rows.length)await new Promise(resolve=>setTimeout(resolve,1100))
+   if(queued&&i+3<rows.length)await new Promise(resolve=>setTimeout(resolve,600))
  }
  return {selected:rows.length,counts}
 }
 export async function verifyCopies(){
  const sql=db()
- const rows=await sql.query("SELECT b.lead_id,b.result,b.applied_at,b.original->>'hold' AS hold,t.fields->>'Body'=b.result->>'body' AND t.fields->>'Subject'=b.result->>'subject' AS matches FROM sitesnap_copy_ps1 b LEFT JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1",[table])
+ const rows=await sql.query("SELECT b.lead_id,b.result,b.applied_at,CASE WHEN b.applied_at IS NULL THEN b.original->>'hold' END AS hold,t.fields->>'Body'=b.result->>'body' AND t.fields->>'Subject'=b.result->>'subject' AS matches FROM sitesnap_copy_ps1 b LEFT JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1",[table])
  const byId=new Map(rows.filter(x=>x.lead_id).map(x=>[x.lead_id,x]))
  let pending=0,verified=0,unknown=0,cursor
  do{
