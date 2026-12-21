@@ -1,10 +1,10 @@
-import { deterministicModernEmail, ensureInstantlyLead, generateEmailForLead, leadFromEmailRecord } from "./email-export.js";
+import { ensureInstantlyLead, leadFromEmailRecord } from "./email-export.js";
 import { verifyPendingEmails } from "./millionverifier.js";
 import { siteQualityAllowsEmailVerification } from "./site-quality.js";
 
 const CONTACTED_STATUSES = new Set(["queued", "sent", "delivered", "replied"]);
 const APPROVED_VERIFICATION = new Set(["GOOD", "OK"]);
-const DRAFT_VERSION = "v3-reply-first-2026-11-29";
+import {ruleEmail,jobFor,version as DRAFT_VERSION} from './first-email-rules.js';
 const BACKLOG_RAW_FIELDS = [
   "First Name", "Last Name", "Full Name", "Business Name", "Website Generator",
   "Website Description", "Category", "City", "Website", "Email",
@@ -218,32 +218,6 @@ async function mapConcurrent(items, concurrency, operation) {
   return results;
 }
 
-async function generateBacklogEmail(dependencies, lead) {
-  let provider = "unknown";
-  const trackedWriter = (client, name) => client?.writeEmail ? {
-    async writeEmail(prompt) {
-      const output = await client.writeEmail(prompt);
-      provider = name;
-      return output;
-    }
-  } : null;
-  try {
-    return {
-      ...(await generateEmailForLead({
-        claude: trackedWriter(dependencies.claude, "claude"),
-        groq: trackedWriter(dependencies.groq, "groq"),
-        emailQualityGate: Boolean(dependencies.emailQualityGate)
-      }, lead, "v2")),
-      provider
-    };
-  } catch {
-    return {
-      ...deterministicModernEmail(lead),
-      provider: "deterministic"
-    };
-  }
-}
-
 export async function prepareExistingBacklogDrafts(dependencies, options = {}) {
   const loaded = options.rawRecords && options.threadRecords ? options : await loadRecords(dependencies);
   const limit = Math.max(1, Math.min(50, Number(options.limit) || 10));
@@ -262,7 +236,7 @@ export async function prepareExistingBacklogDrafts(dependencies, options = {}) {
   const results = await mapConcurrent(candidates, Math.max(1, Math.min(5, Number(options.concurrency) || 3)), async (record) => {
     const lead = leadFromEmailRecord(record);
     try {
-      const email = await generateBacklogEmail(dependencies, lead);
+      const email = ruleEmail(record, options.scanned);
       const draft = await dependencies.data.createRecord(loaded.threadTableId, {
         [threadFields.subject]: email.subject,
         [threadFields.body]: email.body,
@@ -274,6 +248,7 @@ export async function prepareExistingBacklogDrafts(dependencies, options = {}) {
         "Draft Prompt Version": DRAFT_VERSION,
         "Draft Source": "existing_backlog",
         "Draft Model Provider": email.provider,
+        "SiteSnap Evidence": email.evidence,
         [threadFields.businessName]: lead.businessName,
         [threadFields.recipientEmail]: lead.email,
         [threadFields.status]: "draft",
@@ -483,7 +458,7 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
   if (!remaining) {
     return { success: true, dailyLimit, uploadedToday, remaining: 0, marked: markedBefore, verification: null, drafts: null, upload: null };
   }
-  const verification = await verifyExistingBacklog(dependencies, {
+  const verification = options.scanned ? null : await verifyExistingBacklog(dependencies, {
     ...loaded,
     // Keep the half-hourly function comfortably inside its execution window.
     // Six daily runs still provide enough verification headroom for 50 uploads.
@@ -491,7 +466,11 @@ export async function runDailyColdOutreachBatch(dependencies, options = {}) {
     concurrency: options.verificationConcurrency,
     now
   });
+  if(options.scanOnly){
+    return {remaining,jobs:draftCandidates(loaded.rawRecords,loaded.threadRecords,{now}).slice(0,Math.min(runLimit,remaining)).map(jobFor)};
+  }
   const drafts = await prepareExistingBacklogDrafts(dependencies, {
+    scanned: options.scanned,
     ...loaded,
     limit: Math.min(runLimit, remaining),
     concurrency: options.draftConcurrency,

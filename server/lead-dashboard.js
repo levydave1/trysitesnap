@@ -708,13 +708,10 @@ export async function leadDashboardHandler(request, response) {
         return response.status(400).json({ success: false, code: "BACKLOG_DRAFT_CONFIRMATION_REQUIRED" });
       }
       const dryRun = request.body?.dry_run === true;
-      const runtime = createRuntimeDependencies({ airtable: true, emailDraft: !dryRun });
+      const runtime = createRuntimeDependencies({ airtable: true });
       const result = await prepareExistingBacklogDrafts({
         config: runtime.config,
         data: runtime.airtable,
-        claude: runtime.claude,
-        groq: runtime.groq,
-        emailQualityGate: runtime.emailQualityGate
       }, {
         limit: request.body?.limit,
         concurrency: request.body?.concurrency,
@@ -731,7 +728,6 @@ export async function leadDashboardHandler(request, response) {
       const runtime = createRuntimeDependencies({
         airtable: true,
         millionVerifier: true,
-        emailDraft: true,
         instantly: true
       });
       const mailboxState = await listReplyMailboxState({
@@ -751,9 +747,6 @@ export async function leadDashboardHandler(request, response) {
         config: runtime.config,
         data: runtime.airtable,
         millionVerifier: runtime.millionVerifier,
-        claude: runtime.claude,
-        groq: runtime.groq,
-        emailQualityGate: runtime.emailQualityGate,
         instantly: runtime.instantly
       }, {
         dailyLimit: 100,

@@ -28,7 +28,6 @@ export async function emailExportHandler(request, response) {
     const runtime = createRuntimeDependencies({
       airtable: true,
       millionVerifier: true,
-      emailDraft: true,
       instantly: true,
       notifications: true
     });
@@ -36,9 +35,6 @@ export async function emailExportHandler(request, response) {
       config: runtime.config,
       data: runtime.airtable,
       millionVerifier: runtime.millionVerifier,
-      claude: runtime.claude,
-      groq: runtime.groq,
-      emailQualityGate: runtime.emailQualityGate,
       instantly: runtime.instantly
     }, {
       dailyLimit: number(request.body?.daily_limit ?? request.query?.daily_limit, runtime.config.emailExport.dailyLimit),

@@ -23,30 +23,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - name: Verify, draft and queue a controlled daily batch
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify, scan and queue a controlled daily batch
+        working-directory: ops/copy
         env:
           DAILY_LIMIT: ${{ inputs.daily_limit || '100' }}
-        shell: bash
         run: |
-          if ! [[ "$DAILY_LIMIT" =~ ^[0-9]+$ ]] || [ "$DAILY_LIMIT" -lt 1 ] || [ "$DAILY_LIMIT" -gt 100 ]; then
-            echo "daily_limit must be between 1 and 100" >&2
-            exit 1
-          fi
-          # Each run can safely verify, draft and queue up to 15 leads. Keep the
-          # number of API/database round trips proportional to the daily target.
-          attempts=$(( (DAILY_LIMIT + 14) / 15 ))
-          for attempt in $(seq 1 "$attempts"); do
-            export ATTEMPT="$attempt"
-            token="$(curl --fail --silent --show-error \
-              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sitesnap-overture" \
-              | python -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
-            echo "::add-mask::$token"
-            payload="$(python -c 'import json,os; print(json.dumps({"action":"instantly_export_batch","confirm":"EXPORT_VERIFIED_BATCH","limit":15,"run_limit":15,"daily_limit":int(os.environ["DAILY_LIMIT"]),"flow":"v2"}))')"
-            response="$(curl --fail-with-body --silent --show-error \
-              -H "Authorization: Bearer $token" \
-              -H "Content-Type: application/json" \
-              -d "$payload" \
-              https://trysitesnap.com/api/overture-leads)"
-            PIPELINE_RESPONSE="$response" python -c 'import collections,json,os; r=json.loads(os.environ["PIPELINE_RESPONSE"]); drafts=r.get("drafts") or {}; upload=r.get("upload") or {}; draft_errors=collections.Counter(x.get("code","DRAFT_FAILED") for x in drafts.get("results",[]) if x.get("outcome")=="error"); upload_errors=collections.Counter(x.get("code","UPLOAD_FAILED") for x in upload.get("results",[]) if x.get("outcome")=="failed"); print({"attempt":os.environ.get("ATTEMPT"),"uploaded_today_before":r.get("uploadedToday"),"remaining_before":r.get("remainingBeforeRun"),"verified":(r.get("verification") or {}).get("approved",0),"draft_selected":drafts.get("selected",0),"drafted":drafts.get("drafted",0),"draft_errors":dict(draft_errors),"upload_selected":upload.get("selected",0),"uploaded":upload.get("uploaded",0),"upload_errors":dict(upload_errors)})'
-          done
+          npm ci --ignore-scripts
+          node worker.js daily

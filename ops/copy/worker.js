@@ -1,7 +1,7 @@
 import {launch,inspectLead,domain,workers} from './scan.js'
 import {draftFor} from './ranking.js'
 async function call(body){
- for(let i=0;i<4;i++){
+ for(let i=0;i<(body.action==='instantly_export_batch'||body.action==='daily_scan_jobs'?1:4);i++){
   try{
    const auth=await fetch(process.env.ACTIONS_ID_TOKEN_REQUEST_URL+'&audience=sitesnap-overture',{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},signal:AbortSignal.timeout(15000)})
    if(!auth.ok)throw Error('OIDC')
@@ -14,7 +14,7 @@ async function call(body){
  }
  throw Error('Copy worker request failed')
 }
-const clean=s=>String(s||'').replace(/[\r\n<>{}?@;]/g,' ').replace(/\s+/g,' ').trim().slice(0,85)
+import {clean,neutralCopy,validCopy} from '../../server/first-email-rules.js'
 async function prepare(browser,job){
  const company=clean(job.company)||'your business'
  let website
@@ -31,17 +31,31 @@ async function prepare(browser,job){
     if(d.note==='identity')d=null
    }catch{}
  }
- if(!d||/[<>{}]|\b(mockup|spam)\b/i.test(d.subject+d.body)||d.body.split('?').length!==2){
-   const city=clean(job.city)
-   const task=/realty|real estate|brokerage/i.test(company+' '+job.category)?'request a showing':/salon|dentist|clinic|spa\b/i.test(company+' '+job.category)?'request an appointment':/restaurant|pizza|bakery|cafe/i.test(company+' '+job.category)?'find the menu and get in touch':'find the right way to get in touch'
-   const name=/\b(mockup|spam)\b/i.test(company)?'your business':company
-   const subject=name.length<48?'A homepage idea for '+name:'A note about your homepage'
-   const body='Hi, I’m David from SiteSnap.\n\nI’d like to show how first-time visitors'+(city&&/^[a-z .'-]{2,32}$/i.test(city)?' in '+city:'')+' could use your homepage to '+task+'.\n\nWould you like me to create a free homepage preview for '+name+'?'
-   d={subject,body,type:'neutral',score:5,importance:0,note:'no-verified-homepage'}
- }
+ if(!validCopy(d))d=neutralCopy(job)
  const {subject,body,type,score,importance,url,note,ranked}=d
  return {id:job.id,result:{subject,body,type,score,importance,url,note,proof:ranked?.[0]?.proof,metrics:ranked?.[0]?.metrics}}
 }
+async function daily(){
+ const limit=Number(process.env.DAILY_LIMIT)
+ if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid daily limit')
+ const browser=await launch()
+ try{
+   for(let i=0;i<Math.ceil(limit/15);i++){
+     const {jobs,remaining}=await call({action:'daily_scan_jobs',daily_limit:limit,run_limit:15})
+     if(!remaining)break
+     const results=[]
+     await workers(jobs,async job=>{
+       const row=await prepare(browser,job)
+       results.push({...row,company:job.company,website:job.website})
+     },3)
+     const batch=await call({action:'instantly_export_batch',confirm:'EXPORT_VERIFIED_BATCH',daily_limit:limit,limit:15,run_limit:15,scanned:results})
+     console.log({scanned:results.length,drafted:batch.drafts?.drafted,uploaded:batch.upload?.uploaded,failed:batch.upload?.failed})
+     if(batch.upload?.failed||batch.drafts?.errors)throw Error('Queue batch incomplete')
+   }
+ }finally{await browser.close()}
+}
+if(process.argv[2]==='daily')await daily()
+else{
 const shard=Number(process.argv[2])
 const {jobs}=await call({action:'copy_candidates',shard})
 console.log('Selected',jobs.length)
@@ -55,4 +69,5 @@ if(jobs.length){
    if(++done%10===0)console.log('Processed',done)
   },3)
  }finally{await browser.close()}
+}
 }

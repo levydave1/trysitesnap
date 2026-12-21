@@ -71,9 +71,8 @@ export async function scanJobs(body){
  const updated=await sql.query("UPDATE sitesnap_copy_v4 b SET result=x.result FROM jsonb_to_recordset($1::jsonb) AS x(id text,result jsonb) WHERE b.id=x.id AND b.result IS NULL RETURNING b.id",[JSON.stringify(results)])
  return {saved:updated.length}
 }
-export function validCopy(d){
- return typeof d?.subject==='string'&&d.subject.length<=90&&!!d.subject&&typeof d.body==='string'&&d.body.length<=900&&d.body.startsWith('Hi, I’m David from SiteSnap.')&&d.body.endsWith('?')&&d.body.includes('create a free homepage preview')&&d.body.split('?').length===2&&!/[\r\n]/.test(d.subject)&&!/[<>{}\u0000]|\b(mockup|spam)\b/i.test(d.subject+d.body)
-}
+import {validCopy,version} from './first-email-rules.js'
+export {validCopy}
 export async function progress(){
  return db().query("SELECT (lead_id IS NOT NULL) AS queued,coalesce(result->>'type','pending') AS kind,count(*)::int AS total,count(applied_at)::int AS applied FROM sitesnap_copy_v4 GROUP BY 1,2 ORDER BY 1,2")
 }
@@ -89,7 +88,12 @@ export async function patchPending(b,api=instant){
    if(vars(l).subject!==old.subject||vars(l).emailBody!==old.emailBody)return 'edited'
    await api(path,{custom_variables:{subject:b.result.subject,emailBody:b.result.body}},'PATCH')
  }
- const check=await api(path)
+ let check=await api(path)
+ for(const delay of [750,1700]){
+   if(same(check))break
+   await new Promise(resolve=>setTimeout(resolve,delay))
+   check=await api(path)
+ }
  if(!same(check)||check.id!==b.lead_id||!Object.keys(vars(l)).every(k=>['subject','emailBody'].includes(k)||JSON.stringify(vars(l)[k])===JSON.stringify(vars(check)[k])))throw Object.assign(Error('Lead not verified'),{code:'COPY_VERIFY_FAILED'})
  return 'verified'
 }
@@ -99,11 +103,11 @@ export async function applyCopies(body){
  if(queued&&!templateOK(await instant('campaigns/'+campaign)))throw Error('Campaign changed')
  const rows=await sql.query("SELECT b.*,t.fields FROM sitesnap_copy_v4 b JOIN sitesnap_records t ON t.id=b.id AND t.table_id=$1 WHERE (b.lead_id IS NOT NULL)=$2 AND b.result IS NOT NULL AND b.applied_at IS NULL AND b.original->>'hold' IS NULL ORDER BY b.lead_id,b.id LIMIT $3",[table,queued,limit])
  const counts={}
- for(const row of rows){
+ async function applyOne(row){
    const d=row.result
    let state=!validCopy(d)?'invalid':!originalMatches(row.fields,row)?'changed':queued?await patchPending(row):'verified'
    if(state==='verified'){
-     const fields={Subject:d.subject,Body:d.body,'Sent Mail':d.body+d.subject,'Draft Prompt Version':'v4-site-rules','Draft Model Provider':'site-rules','SiteSnap Evidence':{type:d.type,importance:d.importance,score:d.score,url:d.url,proof:d.proof,metrics:d.metrics,note:d.note}}
+     const fields={Subject:d.subject,Body:d.body,'Sent Mail':d.body+d.subject,'Draft Prompt Version':version,'Draft Model Provider':'site-rules','SiteSnap Evidence':{type:d.type,importance:d.importance,score:d.score,url:d.url,proof:d.proof,metrics:d.metrics,note:d.note}}
      const changed=await sql.query("WITH changed AS (UPDATE sitesnap_records t SET fields=t.fields||$3::jsonb,updated_at=now(),source_hash=NULL WHERE t.table_id=$1 AND t.id=$2 AND t.fields=$4::jsonb AND ($5::boolean OR NOT EXISTS(SELECT 1 FROM sitesnap_records t2 WHERE t2.table_id=$1 AND t2.id<>t.id AND lower(t2.fields->>'To Email')=lower(t.fields->>'To Email') AND lower(t2.fields->>'Reply Status') IS DISTINCT FROM 'draft')) RETURNING t.id) UPDATE sitesnap_copy_v4 SET applied_at=now() WHERE id IN (SELECT id FROM changed) RETURNING id",[table,row.id,JSON.stringify(fields),JSON.stringify(row.fields),queued])
      if(!changed.length)throw Object.assign(Error('Recheck local state'),{code:'COPY_STATE_CHANGED'})
      state='applied'
@@ -111,7 +115,12 @@ export async function applyCopies(body){
      await sql.query("UPDATE sitesnap_copy_v4 SET original=original||jsonb_build_object('hold',$2::text) WHERE id=$1",[row.id,state])
    }
    counts[state]=(counts[state]||0)+1
-   if(queued&&rows.length>1)await new Promise(resolve=>setTimeout(resolve,320))
+ }
+ for(let i=0;i<rows.length;i+=3){
+   const group=await Promise.allSettled(rows.slice(i,i+3).map(applyOne))
+   const error=group.find(x=>x.status==='rejected')
+   if(error)throw error.reason
+   if(queued&&i+3<rows.length)await new Promise(resolve=>setTimeout(resolve,1100))
  }
  return {selected:rows.length,counts}
 }
@@ -130,5 +139,6 @@ export async function verifyCopies(){
    }
    cursor=page.next_starting_after
  }while(cursor)
- return {total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
+ const history=await sql.query("SELECT coalesce(r.fields->>'Reply Status','none') AS status,count(DISTINCT d.id)::int AS total FROM sitesnap_records d LEFT JOIN sitesnap_records r ON d.table_id=r.table_id AND lower(d.fields->>'To Email')=lower(r.fields->>'To Email') AND d.id<>r.id AND r.fields->>'Reply Status'<>'draft' WHERE d.table_id=$1 AND d.fields->>'Reply Status'='draft' AND NOT EXISTS (SELECT 1 FROM sitesnap_copy_v4 b WHERE b.id=d.id) GROUP BY 1",[table])
+ return {history,total:rows.length,localMatches:rows.filter(x=>x.applied_at&&x.matches).length,pending,verified,unknown,holds:rows.filter(x=>x.hold).map(x=>x.hold)}
 }

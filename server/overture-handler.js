@@ -115,13 +115,13 @@ export async function overtureHandler(request, response) {
   try {
     const action = text(request.body?.action || request.query?.action || "ingest").toLowerCase();
     const verificationDryRun = request.body?.dry_run === true;
+    const scanOnly = action === "daily_scan_jobs";
     const stagedExport = action === "instantly_export_batch";
     const siteQualityResults = action === "site_quality_results";
     const dependencies = createRuntimeDependencies({
       airtable: true,
-      millionVerifier: (action === "millionverifier" && !verificationDryRun) || stagedExport,
+      millionVerifier: (action === "millionverifier" && !verificationDryRun) || stagedExport || scanOnly,
       siteQuality: siteQualityResults && !verificationDryRun,
-      emailDraft: stagedExport,
       instantly: stagedExport
     });
     const data = dependencies.airtable;
@@ -213,8 +213,8 @@ export async function overtureHandler(request, response) {
       return response.status(409).json({ success: false, code: "STAGED_PIPELINE_REQUIRED" });
     }
 
-    if (action === "instantly_export_batch") {
-      if (request.body?.confirm !== "EXPORT_VERIFIED_BATCH") {
+    if (stagedExport || scanOnly) {
+      if (!scanOnly && request.body?.confirm !== "EXPORT_VERIFIED_BATCH") {
         return response.status(400).json({ success: false, code: "BATCH_EXPORT_CONFIRMATION_REQUIRED" });
       }
       const limit = positiveInteger(request.body?.limit, 5, dependencies.config.emailExport.maxRecords);
@@ -228,14 +228,12 @@ export async function overtureHandler(request, response) {
         config: dependencies.config,
         data,
         millionVerifier: dependencies.millionVerifier,
-        claude: dependencies.claude,
-        groq: dependencies.groq,
-        emailQualityGate: dependencies.emailQualityGate,
         instantly: dependencies.instantly
       }, {
-        dailyLimit,
-        runLimit
+        dailyLimit, runLimit, scanOnly,
+        scanned: stagedExport && Array.isArray(request.body.scanned) ? new Map(request.body.scanned.slice(0,20).map(x=>[x.id,x])) : undefined
       });
+      if(scanOnly)return response.status(200).json({jobs:result.jobs||[],remaining:result.remaining||0});
       console.log(JSON.stringify({
         event: "staged_instantly_batch_completed",
         dailyLimit,

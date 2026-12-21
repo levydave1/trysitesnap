@@ -161,7 +161,7 @@ test("backlog draft preparation stores a draft without initializing or calling I
   assert.equal(created[0].tableId, config.airtable.emailThreadsTableId);
   assert.equal(created[0].fields[config.airtable.emailThreadFields.status], "draft");
   assert.equal(created[0].fields[config.airtable.emailThreadFields.rawBusinessRecord][0], "rec01");
-  assert.equal(created[0].fields["Draft Model Provider"], "claude");
+  assert.equal(created[0].fields["Draft Model Provider"], "site-rules");
   assert.equal(updates[0].fields["Draft Status"], "prepared");
 });
 
@@ -190,7 +190,7 @@ test("backlog draft preparation includes externally verified Overture records", 
   assert.equal(created[0].fields["Draft Source"], "existing_backlog");
 });
 
-test("backlog draft preparation falls back to Groq only when Claude credits are exhausted", async () => {
+test("backlog draft preparation uses the rules engine even with configured model providers", async () => {
   const created = [];
   const approved = raw("rec01", {
     Email: "owner@acme.test",
@@ -217,10 +217,10 @@ test("backlog draft preparation falls back to Groq only when Claude credits are 
   }, { now: new Date("2026-11-25T10:00:00.000Z") });
   assert.equal(result.drafted, 1);
   assert.equal(result.errors, 0);
-  assert.equal(created[0].fields["Draft Model Provider"], "groq");
+  assert.equal(created[0].fields["Draft Model Provider"], "site-rules");
 });
 
-test("backlog draft preparation stops after a successful Groq fallback", async () => {
+test("backlog draft preparation does not call a fallback model", async () => {
   const created = [];
   let groqCalls = 0;
   const approved = raw("rec01", {
@@ -248,11 +248,11 @@ test("backlog draft preparation stops after a successful Groq fallback", async (
     groq: { async writeEmail() { groqCalls += 1; return { subject: "Homepage idea", body: "Would you like to see a homepage concept?" }; } }
   }, { now: new Date("2026-11-25T10:00:00.000Z") });
   assert.equal(result.drafted, 1);
-  assert.equal(created[0].fields["Draft Model Provider"], "groq");
-  assert.equal(groqCalls, 1);
+  assert.equal(created[0].fields["Draft Model Provider"], "site-rules");
+  assert.equal(groqCalls, 0);
 });
 
-test("backlog draft preparation uses a quality-gated deterministic fallback when both AI providers are unavailable", async () => {
+test("backlog draft preparation provides the free preview CTA independently of model availability", async () => {
   const created = [];
   const approved = raw("rec01", {
     "First Name": "Sam",
@@ -286,8 +286,8 @@ test("backlog draft preparation uses a quality-gated deterministic fallback when
   assert.equal(result.drafted, 1);
   assert.equal(result.errors, 0);
   assert.equal(created.length, 1);
-  assert.equal(created[0].fields["Draft Model Provider"], "deterministic");
-  assert.match(created[0].fields[config.airtable.emailThreadFields.body], /at no cost and with no obligation/i);
+  assert.equal(created[0].fields["Draft Model Provider"], "site-rules");
+  assert.match(created[0].fields[config.airtable.emailThreadFields.body], /create a free homepage preview/i);
 });
 
 test("existing backlog drafts are idempotent", async () => {
